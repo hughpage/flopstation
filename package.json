@@ -1,0 +1,22 @@
+{
+  "name": "cricket-captain",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node --test test/*.test.js",
+    "calibrate": "node scripts/calibrate.js",
+    "data": "python3 scripts/build_data.py",
+    "policies": "node scripts/policies.js",
+    "probe": "node scripts/probe.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "devDependencies": {
+    "vite": "^6.4.6"
+  }
+}
