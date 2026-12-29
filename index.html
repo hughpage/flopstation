@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cricket captain</title>
+<meta name="claude:search" content="A 2D T20 cricket strategy game played against the computer. You set the field and instruct the bowler ball by ball, then bat by choosing intent, target area and which length to expect. A top-down green ground with draggable fielders under a leather-red scoreboard. Uses real men's T20 international statistics. Also: cricket manager, captaincy simulator.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+<header id="board"></header>
+<main id="setup" hidden></main>
+<main id="play" hidden>
+  <section class="field" aria-label="The ground">
+    <svg id="ground"></svg>
+    <div id="ask" role="alertdialog" aria-label="Running decision" hidden></div>
+  </section>
+  <section id="panel" class="panel"></section>
+</main>
+<section id="cards" hidden></section>
+<footer>
+  <p id="source"></p>
+</footer>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>
