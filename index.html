@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Two-player air hockey</title>
+<meta name="claude:search" content="Air hockey for two players sharing one phone, tablet or laptop. Each player presses and holds in their half to drag a round handle and hit the puck into the other goal; first to 3, 5 or 7 wins. A white table with air holes sits between a red half and a blue half. Also known as table hockey, an arcade puck game or a glow hockey style game.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bowlby+One&family=Rubik:wght@400;500;700&display=swap">
+<style>
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0;overflow:hidden;overscroll-behavior:none}
+body{color-scheme:dark;background:#d92b2b;color:#fff;font:16px/1.45 Rubik,system-ui,sans-serif;
+  -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}
+[hidden]{display:none!important}
+#panel{position:fixed;inset:0;margin:auto;width:min(340px,calc(100% - 32px));height:fit-content;max-height:calc(100% - 16px);overflow-y:auto;
+  background:#16161f;border:6px solid #ffd21f;border-radius:36px;padding:24px;text-align:center;box-shadow:0 14px 0 #16161f40}
+h1{font:400 34px/1.05 "Bowlby One",Impact,sans-serif;margin:0 0 10px}
+p{margin:0 0 16px}
+#keys{font-size:14px;color:#c9c9d6}
+@media(pointer:coarse){#keys{display:none}}
+@media(max-height:400px){#panel{padding:12px 24px;border-width:4px}h1{font-size:26px;margin-bottom:6px}p,fieldset{margin-bottom:10px!important}#go{min-height:48px}}
+fieldset{border:0;margin:0 0 16px;padding:0;display:flex;gap:8px;align-items:center;justify-content:center}
+legend{float:left;padding:0;margin-right:4px}
+fieldset label{position:relative;width:48px;height:48px;display:grid;place-items:center;border-radius:50%;background:#33333f;font-weight:700;cursor:pointer}
+fieldset label:has(:checked){background:#fff;color:#16161f}
+fieldset input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer}
+button{font:700 16px/1 Rubik,system-ui,sans-serif;min-height:48px;border:0;border-radius:24px;padding:0 20px;cursor:pointer;background:#33333f;color:#fff}
+#go{width:100%;min-height:56px;border-radius:28px;font-size:20px;background:#ffd21f;color:#16161f;margin-bottom:10px}
+.row{display:flex;gap:8px}.row button{flex:1}
+#pause{position:fixed;width:48px;height:48px;padding:0;border-radius:50%;transform:translate(-50%,-50%);background:#16161f;display:grid;place-items:center;touch-action:none}
+#pause::before{content:"";width:14px;height:16px;border:solid #fff;border-width:0 5px}
+:is(button,label:has(:focus-visible)):focus-visible,label:has(:focus-visible){outline:3px solid #fff;outline-offset:3px}
+</style>
+</head>
+<body>
+<canvas id="c" role="img" aria-label="Air hockey table, red half and blue half"></canvas>
+<button id="pause" aria-label="Pause" hidden></button>
+<div id="panel" role="dialog" aria-labelledby="title">
+  <h1 id="title">Air hockey</h1>
+  <p id="text">Press and hold in your half to move your handle. Let go and it stops.</p>
+  <p id="keys">On a keyboard, hold WASD for red and the arrow keys for blue.</p>
+  <fieldset id="goals"><legend>First to</legend>
+    <label><input type="radio" name="to" id="to3" value="3">3</label>
+    <label><input type="radio" name="to" id="to5" value="5">5</label>
+    <label><input type="radio" name="to" id="to7" value="7" checked>7</label>
+  </fieldset>
+  <button id="go">Play</button>
+  <div class="row"><button id="restart" hidden>Restart</button><button id="sound" aria-pressed="true">Sound on</button></div>
+</div>
+<script>
+{
+// ---------- setup ----------
+// The table is W wide and L long. Player 0 (red) defends y = L, player 1 (blue) y = 0.
+// On a wide screen the whole table is drawn turned a quarter clockwise, so red is on the left.
+const $ = id => document.getElementById(id);
+const cv = $('c'), ctx = cv.getContext('2d'), bg = document.createElement('canvas');
+const W = 600, RAIL = 28, PR = 30, MR = 52, GOAL = 250, MAX = 2100, STEP = 1 / 240;
+const INK = '#16161f', YELLOW = '#ffd21f';
+const COL = [
+  {name: 'Red', main: '#f0403a', dark: '#a81d22', light: '#ff8a7d', back: '#d92b2b'},
+  {name: 'Blue', main: '#2b62f0', dark: '#153a9e', light: '#83a8ff', back: '#1f4fd0'}];
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const faceEach = matchMedia('(pointer: coarse)').matches;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+let L = 1000, scale = 1, wide = false, ox = 0, oy = 0, dpr = 1;
+let state = 'menu';            // menu, ready, play, goal, over
+let paused = false, wait = 0, to = 7, sound = true, winner = -1, scorer = -1, clock = 0;
+let score = [0, 0], ready = [false, false], sparks = [], trail = [];
+const puck = {x: W / 2, y: 500, vx: 0, vy: 0};
+const mal = [0, 1].map(() => ({x: W / 2, y: 0, vx: 0, vy: 0, tx: 0, ty: 0, id: null, keys: false}));
+const down = new Set();
+
+const store = {
+  get(k) { try { return localStorage.getItem('airhockey-' + k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem('airhockey-' + k, v); } catch {} }
+};
+
+// ---------- layout ----------
+function layout() {
+  const w = innerWidth, h = innerHeight, old = L;
+  dpr = Math.min(devicePixelRatio || 1, 2);
+  wide = w > h;
+  const long = Math.max(w, h) - 12, short = Math.min(w, h) - 12, full = W + 2 * RAIL;
+  L = clamp(long / short * full - 2 * RAIL, 960, 1300);
+  scale = Math.min(short / full, long / (L + 2 * RAIL));
+  ox = (w - (wide ? L : W) * scale) / 2;
+  oy = (h - (wide ? W : L) * scale) / 2;
+  for (const o of [puck, ...mal]) o.y *= L / old;
+  for (const m of mal) m.ty *= L / old;
+  cv.width = bg.width = w * dpr; cv.height = bg.height = h * dpr;
+  const [px, py] = wide ? [w / 2, oy - 6] : [ox + W * scale + 6, h / 2];
+  $('pause').style.left = clamp(px, 26, w - 26) + 'px';
+  $('pause').style.top = clamp(py, 26, h - 26) + 'px';
+  drawTable();
+}
+function tableSpace(g) {
+  const s = scale * dpr;
+  if (wide) g.setTransform(0, s, -s, 0, (ox + L * scale) * dpr, oy * dpr);
+  else g.setTransform(s, 0, 0, s, ox * dpr, oy * dpr);
+}
+const toTable = (sx, sy) => wide
+  ? [(sy - oy) / scale, L - (sx - ox) / scale]
+  : [(sx - ox) / scale, (sy - oy) / scale];
+// A direction on the screen, as a direction on the table (keeps light and keys screen-true).
+const turn = (a, b) => wide ? [b, -a] : [a, b];
+
+// ---------- physics ----------
+const yMin = i => i ? MR : L / 2 + MR, yMax = i => i ? L / 2 - MR : L - MR;
+function placePuck(side) {     // side: -1 for the centre spot, else the player who serves
+  puck.x = W / 2; puck.vx = puck.vy = 0; trail = [];
+  puck.y = L / 2 + (side < 0 ? 0 : side ? -120 : 120);
+}
+function placeMallets() {
+  mal.forEach((m, i) => { m.x = m.tx = W / 2; m.y = m.ty = i ? 190 : L - 190; m.vx = m.vy = 0; });
+}
+const KEYS = [
+  {KeyA: [-1, 0], KeyD: [1, 0], KeyW: [0, -1], KeyS: [0, 1]},
+  {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]}];
+
+function moveMallet(m, i) {
+  let vx = 0, vy = 0, a = 0, b = 0;
+  m.keys = false;
+  if (m.id !== null) {
+    vx = (m.tx - m.x) * 45; vy = (m.ty - m.y) * 45;
+    const s = Math.hypot(vx, vy);
+    if (s > 3400) { vx *= 3400 / s; vy *= 3400 / s; }
+  } else {
+    for (const k in KEYS[i]) if (down.has(k)) { a += KEYS[i][k][0]; b += KEYS[i][k][1]; m.keys = true; }
+    const n = Math.hypot(a, b) || 1, [dx, dy] = turn(a / n, b / n), ease = 1 - Math.exp(-STEP * 22);
+    if (m.keys) { vx = m.vx + (dx * 1150 - m.vx) * ease; vy = m.vy + (dy * 1150 - m.vy) * ease; }
+  }
+  const x = clamp(m.x + vx * STEP, MR, W - MR), y = clamp(m.y + vy * STEP, yMin(i), yMax(i));
+  m.vx = (x - m.x) / STEP; m.vy = (y - m.y) / STEP; m.x = x; m.y = y;
+}
+function walls() {
+  const p = puck, off = p.x - W / 2, inMouth = Math.abs(off) < GOAL / 2;
+  let hit = 0;
+  if (p.x < PR) { p.x = PR; if (p.vx < 0) { hit = -p.vx; p.vx *= -.88; } }
+  if (p.x > W - PR) { p.x = W - PR; if (p.vx > 0) { hit = p.vx; p.vx *= -.88; } }
+  if (!inMouth) {
+    if (p.y < PR) { p.y = PR; if (p.vy < 0) { hit = -p.vy; p.vy *= -.88; } }
+    if (p.y > L - PR) { p.y = L - PR; if (p.vy > 0) { hit = p.vy; p.vy *= -.88; } }
+  } else if (p.y < 0 || p.y > L) {
+    const lim = GOAL / 2 - PR;
+    if (Math.abs(off) > lim) { p.x = W / 2 + Math.sign(off) * lim; p.vx *= -.5; }
+  } else for (const y of [0, L]) for (const s of [-1, 1]) {   // goal posts
+    const dx = p.x - (W / 2 + s * GOAL / 2), dy = p.y - y, d = Math.hypot(dx, dy);
+    if (d < PR && d > 0) {
+      const nx = dx / d, ny = dy / d, v = p.vx * nx + p.vy * ny;
+      p.x += nx * (PR - d); p.y += ny * (PR - d);
+      if (v < 0) { p.vx -= 1.8 * v * nx; p.vy -= 1.8 * v * ny; hit = -v; }
+    }
+  }
+  if (hit > 90) knock(hit, 190);
+}
+function strike(m) {
+  const p = puck, dx = p.x - m.x, dy = p.y - m.y, d = Math.hypot(dx, dy) || .001, gap = MR + PR - d;
+  if (gap <= 0) return;
+  const nx = dx / d, ny = dy / d, v = (p.vx - m.vx) * nx + (p.vy - m.vy) * ny;
+  p.x += nx * gap; p.y += ny * gap;
+  if (v < 0) {
+    p.vx -= 1.8 * v * nx; p.vy -= 1.8 * v * ny;
+    if (-v > 90) { knock(-v, 330); burst(p.x - nx * PR, p.y - ny * PR, YELLOW, Math.min(10, -v / 160)); }
+  }
+}
+function step() {
+  mal.forEach(moveMallet);
+  if (state !== 'play') return;
+  const p = puck, drag = Math.exp(-.28 * STEP);
+  p.x += p.vx * STEP; p.y += p.vy * STEP; p.vx *= drag; p.vy *= drag;
+  mal.forEach(strike);
+  const s = Math.hypot(p.vx, p.vy);
+  if (s > MAX) { p.vx *= MAX / s; p.vy *= MAX / s; }
+  walls();
+  mal.forEach((m, i) => {      // puck pinned against a wall: the handle gives way
+    const dx = m.x - p.x, dy = m.y - p.y, d = Math.hypot(dx, dy) || .001, gap = MR + PR - d;
+    if (gap > 0) { m.x = clamp(m.x + dx / d * gap, MR, W - MR); m.y = clamp(m.y + dy / d * gap, yMin(i), yMax(i)); }
+  });
+  if (p.y < -PR) goal(0); else if (p.y > L + PR) goal(1);
+}
+function goal(i) {
+  score[i]++; scorer = i; state = 'goal'; wait = 1.3;
+  burst(W / 2, i ? L : 0, COL[i].main, 46, 900);
+  tone(i ? 520 : 440, .16, 'square', .1); tone(i ? 780 : 660, .3, 'square', .1, .14);
+  try { navigator.vibrate?.(60); } catch {}
+}
+
+// ---------- sound and sparks ----------
+let ac = null, lastKnock = 0;
+function wake() {
+  try { ac ??= new (window.AudioContext || window.webkitAudioContext)(); if (ac.state !== 'running') ac.resume().catch(() => {}); } catch {}
+}
+function tone(f, len, type = 'triangle', vol = .2, at = 0) {
+  if (!sound || !ac || ac.state !== 'running') return;
+  const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime + at;
+  o.type = type; o.frequency.setValueAtTime(f, t);
+  if (type === 'triangle') o.frequency.exponentialRampToValueAtTime(f * .5, t + len);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.001, t + len);
+  o.connect(g).connect(ac.destination); o.start(t); o.stop(t + len);
+}
+function knock(speed, f) {
+  if (clock - lastKnock < .03) return;
+  lastKnock = clock; tone(f + speed * .12, .07, 'triangle', clamp(speed / 2200, .05, .45));
+}
+function burst(x, y, color, n, speed = 420) {
+  if (calm) return;
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * 7, v = speed * (.3 + Math.random() * .7);
+    sparks.push({x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 1, r: 4 + Math.random() * 6, color});
+  }
+}
+
+// ---------- drawing ----------
+const disc = (g, x, y, r, fill) => { g.beginPath(); g.arc(x, y, r, 0, 7); g.fillStyle = fill; g.fill(); };
+const ring = (g, x, y, r, w, color, a = 0, b = 7) => { g.beginPath(); g.arc(x, y, r, a, b); g.lineWidth = w; g.strokeStyle = color; g.stroke(); };
+function drawTable() {
+  const g = bg.getContext('2d'), far = 9999;
+  tableSpace(g);
+  g.fillStyle = COL[1].back; g.fillRect(-far, -far, 2 * far, far + L / 2);
+  g.fillStyle = COL[0].back; g.fillRect(-far, L / 2, 2 * far, far);
+  const [sx, sy] = turn(8, 14);
+  g.fillStyle = '#0003'; g.beginPath(); g.roundRect(-RAIL + sx, -RAIL + sy, W + 2 * RAIL, L + 2 * RAIL, 44); g.fill();
+  g.save();                                             // rail
+  g.beginPath(); g.roundRect(-RAIL, -RAIL, W + 2 * RAIL, L + 2 * RAIL, 44); g.clip();
+  for (const i of [0, 1]) {
+    g.fillStyle = COL[i].dark; g.fillRect(-RAIL, i ? -RAIL : L / 2, W + 2 * RAIL, L / 2 + RAIL);
+    g.fillStyle = COL[i].light; g.globalAlpha = .55;
+    g.fillRect(-RAIL + 9, i ? -RAIL + 9 : L / 2, 5, L / 2 + RAIL - 9 - (i ? 9 : 0));
+    g.fillRect(W + RAIL - 14, i ? -RAIL + 9 : L / 2, 5, L / 2 + RAIL - 9);
+    g.globalAlpha = 1;
+  }
+  g.restore();
+  g.save();                                             // playing surface
+  g.beginPath(); g.roundRect(0, 0, W, L, 14); g.clip();
+  const [ax, ay] = turn(1, 1), sheen = g.createLinearGradient(W / 2 - ax * 420, L / 2 - ay * 420, W / 2 + ax * 420, L / 2 + ay * 420);
+  sheen.addColorStop(0, '#ffffff'); sheen.addColorStop(1, '#e3ebf7');
+  g.fillStyle = sheen; g.fillRect(0, 0, W, L);
+  g.fillStyle = '#b7c3d8';                              // air holes
+  const nx = 20, ny = Math.round(L / 30);
+  for (let a = 0; a < nx; a++) for (let b = 0; b < ny; b++) {
+    g.beginPath(); g.arc((a + .5) * W / nx, (b + .5) * L / ny, 1.9, 0, 7); g.fill();
+  }
+  for (const i of [0, 1]) {
+    const y = i ? 0 : L;
+    disc(g, W / 2, y, GOAL / 2 + 24, COL[i].main + '22');
+    ring(g, W / 2, y, GOAL / 2 + 24, 7, COL[i].main);
+    ring(g, W / 2, L / 2, 96, 7, COL[i].main, i ? Math.PI : 0, i ? 2 * Math.PI : Math.PI);
+    g.fillStyle = COL[i].main; g.fillRect(0, i ? L / 2 - 6 : L / 2, W, 6);
+  }
+  disc(g, W / 2, L / 2, 9, INK);
+  g.strokeStyle = '#16161f30'; g.lineWidth = 12; g.beginPath(); g.roundRect(-4, -4, W + 8, L + 8, 18); g.stroke();
+  g.restore();
+  for (const y of [-RAIL, L - 2]) {                     // goal slots
+    g.fillStyle = INK; g.fillRect(W / 2 - GOAL / 2, y, GOAL, RAIL + 2);
+    disc(g, W / 2 - GOAL / 2, y < 0 ? 0 : L, 9, '#fff'); disc(g, W / 2 + GOAL / 2, y < 0 ? 0 : L, 9, '#fff');
+  }
+}
+// Text in player i's half: turned to face them on a shared touch screen, upright on a laptop.
+function say(i, text, size, color, shift = 0, out = .235) {
+  ctx.save();
+  ctx.translate(W / 2, L / 2 + (i ? -1 : 1) * L * out);
+  ctx.rotate(wide && !faceEach ? -Math.PI / 2 : i ? Math.PI : 0);
+  ctx.font = `400 ${size}px "Bowlby One", Impact, sans-serif`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = color;
+  ctx.fillText(text, 0, shift);
+  ctx.restore();
+}
+function drawMallet(m, i) {
+  const c = COL[i], held = m.id !== null || m.keys, [sx, sy] = turn(held ? 9 : 5, held ? 16 : 9), [hx, hy] = turn(-1, -1);
+  if (!held && !paused && (state === 'ready' || state === 'play') && !(state === 'ready' && ready[i])) {
+    const k = calm ? .5 : (clock * 1.1) % 1;
+    ctx.globalAlpha = 1 - k; ring(ctx, m.x, m.y, MR + 6 + k * 26, 6, c.main); ctx.globalAlpha = 1;
+  }
+  disc(ctx, m.x + sx, m.y + sy, MR, '#16161f38');
+  disc(ctx, m.x, m.y, MR, c.dark);
+  disc(ctx, m.x + hx * 2, m.y + hy * 2, MR - 4, c.main);
+  disc(ctx, m.x, m.y, MR - 14, c.dark);
+  disc(ctx, m.x + sx * .4, m.y + sy * .4, 26, '#16161f55');
+  disc(ctx, m.x, m.y, 26, c.main);
+  disc(ctx, m.x + hx * 4, m.y + hy * 4, 19, c.light);
+  disc(ctx, m.x + hx * 7, m.y + hy * 7, 7, '#fff');
+  if (held) ring(ctx, m.x, m.y, MR - 2, 4, '#fff');
+}
+function draw() {
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(bg, 0, 0); tableSpace(ctx);
+  for (const i of [0, 1]) {
+    const c = COL[i].main;
+    if (state === 'ready') {
+      say(i, ready[i] ? 'Ready' : 'Press and hold', ready[i] ? 64 : 50, c, -22);
+      say(i, ready[i] ? 'Waiting for ' + COL[1 - i].name.toLowerCase() : 'to move your handle', 26, INK, 34);
+    } else if (state === 'over') {
+      say(i, winner === i ? 'You win' : 'You lose', wide && !faceEach ? 56 : 84, c, 0, wide ? .34 : .32);
+    } else if (state !== 'menu') {
+      const lit = state === 'goal' && scorer === i;
+      say(i, score[i], lit ? 300 : 250, c + (lit ? 'ff' : '38'));
+    }
+  }
+  if (state === 'play' || state === 'ready' || state === 'menu') {
+    trail.forEach((t, k) => disc(ctx, t.x, t.y, PR * (k + 1) / trail.length, '#ffd21f30'));
+    const [sx, sy] = turn(4, 8), [hx, hy] = turn(-1, -1), {x, y} = puck;
+    disc(ctx, x + sx, y + sy, PR, '#16161f38');
+    disc(ctx, x, y, PR, INK); ring(ctx, x, y, PR - 8, 6, YELLOW);
+    disc(ctx, x + hx * 3, y + hy * 3, 9, '#4a4a5e');
+  }
+  if (state !== 'over') mal.forEach(drawMallet);
+  for (const s of sparks) { ctx.globalAlpha = Math.max(0, s.life); disc(ctx, s.x, s.y, s.r * s.life, s.color); }
+  ctx.globalAlpha = 1;
+}
+
+// ---------- game flow ----------
+function show(title, text, go, inGame) {
+  $('title').textContent = title; $('text').textContent = text; $('go').textContent = go;
+  $('keys').hidden = $('goals').hidden = inGame; $('restart').hidden = !inGame;
+  $('panel').hidden = false; $('pause').hidden = true;
+}
+function hide() { $('panel').hidden = true; $('pause').hidden = false; }
+function newGame() {
+  score = [0, 0]; ready = [false, false]; winner = -1; paused = false; state = 'ready'; sparks = [];
+  mal.forEach(m => m.id = null); down.clear();
+  placeMallets(); placePuck(-1); hide();
+}
+function pause() {
+  if (paused || state === 'menu' || state === 'over') return;
+  paused = true; mal.forEach(m => m.id = null); down.clear();
+  show('Paused', `Red ${score[0]}, blue ${score[1]}. First to ${to} wins.`, 'Resume', true);
+}
+function resume() { paused = false; hide(); }
+function press(i) {
+  if (state !== 'ready') return;
+  ready[i] = true;
+  if (ready[0] && ready[1]) { state = 'play'; tone(700, .25, 'square', .08); }
+}
+function finish() {
+  state = 'over';
+  show(`${COL[winner].name} wins`, `${score[winner]} to ${score[1 - winner]}`, 'Play again', false);
+  $('keys').hidden = true;
+  [523, 659, 784, 1047].forEach((f, k) => tone(f, .22, 'square', .09, k * .12));
+}
+let last = 0, acc = 0;
+function frame(now) {
+  const dt = Math.min((now - last) / 1000, .05); last = now;
+  if (!paused) {
+    clock += dt; acc += dt;
+    while (acc >= STEP) { step(); acc -= STEP; }
+    if (state === 'play' && !calm) { trail.push({x: puck.x, y: puck.y}); if (trail.length > 9) trail.shift(); }
+    for (const s of sparks) { s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt * 1.7; }
+    sparks = sparks.filter(s => s.life > 0);
+    if (state === 'goal' && (wait -= dt) <= 0) {
+      if (score[scorer] >= to) { winner = scorer; finish(); }
+      else { placePuck(1 - scorer); state = 'play'; }   // whoever conceded serves
+    }
+  }
+  draw(); requestAnimationFrame(frame);
+}
+
+// ---------- input: each finger belongs to the half it landed in until it lifts ----------
+function aim(m, i, e) {
+  const [x, y] = toTable(e.clientX, e.clientY);
+  m.tx = clamp(x, MR, W - MR); m.ty = clamp(y, yMin(i), yMax(i));
+}
+cv.addEventListener('pointerdown', e => {
+  wake();
+  if (paused || state === 'menu' || state === 'over' || e.button) return;
+  const i = toTable(e.clientX, e.clientY)[1] > L / 2 ? 0 : 1, m = mal[i];
+  if (m.id !== null) return;
+  m.id = e.pointerId; aim(m, i, e); press(i);
+  try { cv.setPointerCapture(e.pointerId); } catch {}
+});
+cv.addEventListener('pointermove', e => mal.forEach((m, i) => { if (m.id === e.pointerId) aim(m, i, e); }));
+for (const t of ['pointerup', 'pointercancel', 'lostpointercapture'])
+  cv.addEventListener(t, e => mal.forEach(m => { if (m.id === e.pointerId) m.id = null; }));
+cv.addEventListener('touchstart', e => e.preventDefault(), {passive: false});
+addEventListener('contextmenu', e => e.preventDefault());   // a long press must not open a menu
+addEventListener('keydown', e => {
+  if (e.code === 'Escape' || (e.code === 'Space' && $('panel').hidden)) {
+    e.preventDefault(); if (!e.repeat) paused ? resume() : pause(); return;
+  }
+  const i = KEYS.findIndex(k => e.code in k);
+  if (i < 0 || !$('panel').hidden || e.metaKey || e.ctrlKey || e.altKey) return;
+  e.preventDefault(); wake(); down.add(e.code); press(i);
+});
+addEventListener('keyup', e => down.delete(e.code));
+addEventListener('blur', pause);
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+addEventListener('resize', layout);
+
+$('go').onclick = () => { wake(); $('go').blur(); paused ? resume() : newGame(); };
+$('restart').onclick = () => { $('restart').blur(); newGame(); };
+$('pause').onclick = pause;
+function setSound(on) { sound = on; $('sound').textContent = on ? 'Sound on' : 'Sound off'; $('sound').setAttribute('aria-pressed', on); }
+$('sound').onclick = () => { setSound(!sound); store.set('sound', sound ? 1 : 0); wake(); tone(440, .1); };
+$('goals').onchange = e => { to = +e.target.value; store.set('to', to); };
+
+function start(saved) {
+  if (saved?.score) {          // the page was updated mid-match: come back paused
+    ({score, to} = saved); state = 'play'; placePuck(-1); pause();
+  }
+}
+setSound(store.get('sound') !== '0');
+if (['3', '5', '7'].includes(store.get('to'))) to = +store.get('to');
+$('to' + to).checked = true;
+layout(); placeMallets(); placePuck(-1);
+requestAnimationFrame(t => { last = t; frame(t); });
+const hot = window.claude?.hot;
+hot?.snapshot?.(() => state === 'play' || state === 'goal' ? {score, to} : {});
+hot?.ready ? hot.ready(start) : start(hot?.data);
+}
+</script>
+</body>
+</html>
