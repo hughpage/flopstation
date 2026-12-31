@@ -1,19 +1,19 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>Club match stats</title>
-<meta name="claude:search" content="A clickable prototype of a rugby match stats app for clubs and schools. Pick a team, player or timeline view, click any number to list the moments behind it, and load a match video to play them. Claret header with a score chart that tracks penalties and cards. Also known as a match report, performance analysis or video tagging viewer.">
+<meta name="claude:search" content="A prototype rugby match stats app for clubs and schools. Score a match from video with twelve event buttons, shirt numbers and keyboard shortcuts, then read the team, player and timeline reports. Click any number to list the moments behind it and play them. Claret header with a score chart. Also known as match tagging, performance analysis or video coding.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="style.css"></head>
 <body>
 <header>
   <div class="in">
-    <div class="top"><strong>Club match stats</strong><span>Prototype. Real match data, made-up names.</span></div>
+    <div class="top"><strong>Club match stats</strong><label id="which-wrap" hidden>Match <select id="which"></select></label><span id="about">Prototype. Real match data, made-up names.</span></div>
     <div class="score" id="score"></div>
   </div>
-  <nav class="in scroll" aria-label="Views"><a href="#match">Match</a><a href="#players">Players</a><a href="#timeline">Timeline</a></nav>
+  <nav class="in scroll" aria-label="Views"><a href="#match">Match</a><a href="#players">Players</a><a href="#timeline">Timeline</a><a href="#score">Score a match</a></nav>
 </header>
 <div class="tools"><div class="in">
-  <fieldset><legend>Detail</legend>
+  <fieldset id="depth"><legend>Detail</legend>
     <label><input type="radio" name="depth" id="depth-2" value="2">Volunteer scorer</label>
     <label><input type="radio" name="depth" id="depth-3" value="3">Full analyst</label></fieldset>
   <label class="check"><input type="checkbox" id="impeded">Count “impeded” tackles as made</label>

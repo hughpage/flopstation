@@ -23,3 +23,10 @@ npm run import -- match.xml "Squad group" 303,4278 3560,7249
 `.gitignore` excludes them, and the importer always replaces names.
 
 Each event has a `level`: 2 is what a volunteer could capture from video, 3 needs a trained analyst.
+
+## Scoring a match
+
+**Score a match** records twelve kinds of event against a local video or a running clock.
+`src/scoring.js` holds the rules (what each button asks, minutes played, the match file format)
+and `src/scorer.js` the screen. Matches are stored in the browser that scored them, with
+**Save as file** as the backup until there is a database.

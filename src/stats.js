@@ -1,5 +1,5 @@
 // Pure stat calculations. Every stat returns the events behind it, so the page can always show the clips.
-const POINTS = { try: 5, conversion: 2, 'penalty-goal': 3 };
+const POINTS = { try: 5, conversion: 2, 'penalty-goal': 3, 'drop-goal': 3, 'penalty-try': 7 };
 export const points = e => (e.outcome === 'missed' ? 0 : POINTS[e.type] || 0);
 export const score = (events, team) => events.reduce((n, e) => n + (e.team === team ? points(e) : 0), 0);
 export const pick = (events, type, f = {}) => events.filter(e => e.type === type && Object.keys(f).every(k => e[k] === f[k]));
