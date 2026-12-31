@@ -1,0 +1,14 @@
+{
+  "name": "flopstation",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Rugby match stats for clubs and schools (prototype)",
+  "scripts": {
+    "import": "node scripts/import-match.mjs",
+    "build": "node scripts/build.mjs",
+    "start": "npm run build && python3 -m http.server 8080 -d dist",
+    "test": "node --test"
+  },
+  "engines": { "node": ">=18" }
+}

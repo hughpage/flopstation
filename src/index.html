@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Club match stats</title>
+<meta name="claude:search" content="A clickable prototype of a rugby match stats app for clubs and schools. Pick a team, player or timeline view, click any number to list the moments behind it, and load a match video to play them. Claret header with a score chart that tracks penalties and cards. Also known as a match report, performance analysis or video tagging viewer.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css"></head>
+<body>
+<header>
+  <div class="in">
+    <div class="top"><strong>Club match stats</strong><span>Prototype. Real match data, made-up names.</span></div>
+    <div class="score" id="score"></div>
+  </div>
+  <nav class="in scroll" aria-label="Views"><a href="#match">Match</a><a href="#players">Players</a><a href="#timeline">Timeline</a></nav>
+</header>
+<div class="tools"><div class="in">
+  <fieldset><legend>Detail</legend>
+    <label><input type="radio" name="depth" id="depth-2" value="2">Volunteer scorer</label>
+    <label><input type="radio" name="depth" id="depth-3" value="3">Full analyst</label></fieldset>
+  <label class="check"><input type="checkbox" id="impeded">Count “impeded” tackles as made</label>
+  <p id="depth-note"></p>
+</div></div>
+<div class="in body"><main id="view" tabindex="-1"><p>Loading match…</p></main></div>
+<aside id="clips" hidden aria-label="Clips">
+  <div class="clip-head"><h2 id="clips-title"></h2><button id="clips-close" type="button">Close</button></div>
+  <video id="video" controls playsinline hidden></video>
+  <div class="load"><label class="file" id="file-label">Load match video<input type="file" id="file" accept="video/*"></label>
+    <label id="offset-wrap" hidden>Shift clips by (seconds)<input type="number" id="offset" value="0" step="1"></label></div>
+  <p class="hint" id="video-hint">Choose the recording on this device to play these moments. It stays on this device.</p>
+  <ol id="clips-list"></ol>
+</aside>
+<div id="tip" role="status" hidden></div>
+<script type="module" src="app.js"></script>
+</body></html>

@@ -1,0 +1,4 @@
+node_modules/
+dist/
+# Raw analyst exports hold real player names: never commit them
+*.xml
