@@ -8,8 +8,10 @@ npm start        # build and serve at http://localhost:8080
 npm test
 ```
 
-- `src/`: the static site. `stats.js` holds the stat calculations.
-- `data/match.json`: one real match with made-up team and player names.
+- `src/app.js`: routing, match reports and clips. `src/pages.js`: match list, team sheet, season, squad and club pages.
+- `src/club.js`: club records and season sums. `src/stats.js`: stats for one match. `src/store.js`: browser storage.
+- `src/demo.js`: generates the made-up demo season. It's the same every time and is never saved.
+- `data/match.json`: one real match with made-up team and player names, used in the demo.
 - `scripts/`: converts an analyst's XML export into `match.json`.
 
 To import another export, give the label group that names your squad, then the video
@@ -28,5 +30,13 @@ Each event has a `level`: 2 is what a volunteer could capture from video, 3 need
 
 **Score a match** records twelve kinds of event against a local video or a running clock.
 `src/scoring.js` holds the rules (what each button asks, minutes played, the match file format)
-and `src/scorer.js` the screen. Matches are stored in the browser that scored them, with
-**Save as file** as the backup until there is a database.
+and `src/scorer.js` the screen.
+
+## How records work
+
+Each player has one permanent id. A match's team sheet maps shirt numbers to those ids, and events
+store the shirt number, so history follows the person whatever they wore. Season figures only count
+matches with all four half markers set.
+
+Records are stored in one browser until there is a database. **Save a backup** on the Club page
+exports everything, and matches from the first version are carried over automatically.

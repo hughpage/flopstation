@@ -1,5 +1,8 @@
 import * as S from './stats.js';
 import { createScorer } from './scorer.js';
+import { createPages, showDate, place } from './pages.js';
+import { makeDemo } from './demo.js';
+import * as K from './club.js';
 import { toReport } from './scoring.js';
 import * as store from './store.js';
 const $ = id => document.getElementById(id);
@@ -7,18 +10,18 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};
 const LABEL = { tackle:'Tackle', assist:'Tackle assist', carry:'Carry into contact', 'carry-note':'Carry', pass:'Pass', feed:'Feed', kick:'Kick', won:'Possession won',
   lost:'Possession lost', error:'Handling error', penalty:'Penalty conceded', card:'Card', 'drop-goal':'Drop goal', 'penalty-try':'Penalty try', try:'Try', conversion:'Conversion', 'penalty-goal':'Penalty goal',
   lineout:'Lineout', scrum:'Scrum', sub:'Substitution', ruck:'Ruck', jackal:'Ruck contest', maul:'Maul', catch:'Catch' };
-const state = { depth:3, impeded:false, type:'', who:'', shown:60, clips:null, title:'', match:'sample', scoring:null };
-let D, SAMPLE, byId, sets = [], stopAt = null, opener = null;
+const state = { depth:3, impeded:false, type:'', who:'', shown:60, clips:null, title:'', season:undefined, rate:false, draft:null };
+let D, route = { page:'matches' }, byId = new Map(), sets = [], stopAt = null, opener = null;
 
-const player = no => D.players.find(p => p.no === no);
+const player = no => D.players.find(p => p.no === no) || { no, name:`Player ${no}` };
 const secondHalf = () => (D.match.halves[1]?.start ?? Infinity) - 30;
-const events = () => D.match.sample ? D.events.filter(e => e.level <= state.depth) : D.events;
-const deep = () => D.match.sample && state.depth === 3;
+const events = () => D.match.analyst ? D.events.filter(e => e.level <= state.depth) : D.events;
+const deep = () => D.match.analyst && state.depth === 3;
 const teamName = t => t === 'us' ? D.match.us : t === 'them' ? D.match.them : 'Team not recorded';
 const when = e => { const c = S.clock(e.t, D.match.halves); return `H${c.half} ${c.minute}′`; };
 const who = e => (e.player ? `${e.player} ${player(e.player).name}` : teamName(e.team)) + (e.on ? `, replaced by ${e.on} ${player(e.on).name}` : '');
 // The analyst's file counts possession; volunteer scoring counts turnovers.
-const term = s => D.match.sample ? s : s.replace('Possession', 'Turnover');
+const term = s => D?.match.analyst ? s : s.replace('Possession', 'Turnover');
 const what = e => e.type === 'card' ? `${e.detail || 'Yellow'} card` : term(LABEL[e.type]) + (e.outcome ? `, ${e.type === 'scrum' ? { good:'won', poor:'lost' }[e.outcome] || e.outcome : e.outcome}` : '');
 const extra = e => [e.type !== 'card' && e.detail, e.contact && `${e.contact} contact`].filter(Boolean).join(', ');
 // Registers a list of events and returns the attributes that make an element open them as clips.
@@ -39,10 +42,10 @@ function matchView() {
   const seg = (n, c) => n ? `<i class="${c}" style="width:${100 * n / max}%"></i>` : '';
   const contacts = E.filter(e => e.type === 'tackle');
   const rucks = S.pick(E, 'ruck'), jack = S.pick(E, 'jackal');
-  const h1 = D.match.sample ? `${D.match.us} won by ${us - them} despite conceding ${P('us').length} penalties` : us === them ? `${D.match.us} and ${D.match.them} drew ${us}–${them}` : `${D.match.us} ${us > them ? 'won' : 'lost'} ${us}–${them}`;
-  const lead = D.match.sample ? `${early.length} of those penalties came in the first half, but ${D.match.us} still led ${S.score(ht, 'us')}–${S.score(ht, 'them')} at the break.`
+  const h1 = D.match.analyst ? `${D.match.us} won by ${us - them} despite conceding ${P('us').length} penalties` : us === them ? `${D.match.us} and ${D.match.them} drew ${us}–${them}` : `${D.match.us} ${us > them ? 'won' : 'lost'} ${us}–${them}`;
+  const lead = D.match.analyst ? `${early.length} of those penalties came in the first half, but ${D.match.us} still led ${S.score(ht, 'us')}–${S.score(ht, 'them')} at the break.`
     : [!D.match.marked && 'Scoring isn’t finished, so these figures may change.', D.match.halves[1] && `It was ${S.score(ht, 'us')}–${S.score(ht, 'them')} at half-time.`, `${D.match.us} gave away ${P('us').length} penalties to ${D.match.them}’s ${P('them').length}.`].filter(Boolean).join(' ');
-  return `<h1>${esc(!D.match.sample && !D.match.marked ? `${D.match.us} ${us}–${them} ${D.match.them} so far` : h1)}</h1>
+  return `<h1>${esc(!D.match.analyst && !D.match.marked ? `${D.match.us} ${us}–${them} ${D.match.them} so far` : h1)}</h1>${K.mismatch(store.getMatch(route.id)) ? `<p class="warn">The scored events add up to ${us}–${them}, but the final score was entered as ${store.getMatch(route.id).final.us}–${store.getMatch(route.id).final.them}. Something was missed or tagged twice.</p>` : ''}
   <p class="lead">${esc(lead)}</p>
   <svg id="worm" role="img" aria-label="Score through the match, with penalties conceded and yellow cards for each team below"></svg>
   <p class="note">Select any number, bar or mark to see the moments behind it.</p>
@@ -64,15 +67,15 @@ function matchView() {
   </tbody></table></div></section>
   <section><h2>Why penalties were given away</h2><div style="margin-top:14px">${P('us').length ? bars(S.groupCount(P('us'), 'detail'), 'Penalties') : '<p class="note">No penalties recorded.</p>'}</div></section></div>
   ${TR.length ? `<section><h2>Tackles by player</h2><p class="key"><span><i class="c-us"></i>Made</span><span><i class="c-mid"></i>Impeded</span><span><i class="c-none"></i>Missed</span></p>
-    <p class="note">First tackler${D.match.sample ? ' and try-saving tackles' : ' only'}, in shirt order. The figure is attempts.</p>
+    <p class="note">First tackler${D.match.analyst ? ' and try-saving tackles' : ' only'}, in shirt order. The figure is attempts.</p>
     <div class="cols">${TR.map(({ p, t }) => `<button type="button" class="row" ${link(`${p.name}: tackles`, t.all)} data-tip="${t.completed.length} made, ${t.impeded.length} impeded, ${t.missed.length} missed"><span>${p.no} ${esc(p.name)}</span><span class="bar">${seg(t.completed.length, 'c-us')}${seg(t.impeded.length, 'c-mid')}${seg(t.missed.length, 'c-none')}</span><b>${t.all.length}</b></button>`).join('')}</div></section>` : ''}
   ${deep() ? `<div class="two"><section><h2>Ruck roles</h2><div style="margin-top:14px">${bars(S.groupCount(rucks, 'detail'), 'Rucks')}</div></section>
   <section><h2>Contact detail</h2><div class="facts">${fact(S.pick(E, 'assist').length, 'Tackle assists', 'Tackle assists', S.pick(E, 'assist'))}${fact(jack.length, 'Rucks contested', 'Rucks contested', jack)}${fact(S.pick(E, 'maul').length, 'Maul involvements', 'Maul involvements', S.pick(E, 'maul'))}</div>
   <h3 style="margin-top:28px">Where tackles hit</h3><div style="margin-top:8px">${bars(S.groupCount(contacts, 'contact'), 'Tackle contact')}</div></section></div>` : ''}
   <section><h2>What this match can’t tell you</h2><ul class="gaps">
-    ${D.match.sample ? '<li><b>Minutes played</b>Substitutions were tagged without saying who came on or off, so there are no per-80 figures.</li>' : ''}
+    ${D.match.analyst ? '<li><b>Minutes played</b>Substitutions were tagged without saying who came on or off, so there are no per-80 figures.</li>' : ''}
     <li><b>Opposition players</b>Only ${esc(D.match.us)} players are recorded. ${esc(D.match.them)} have team totals where they were tagged.</li>
-    <li><b>Field position</b>${D.match.sample ? 'Zones were tagged, but not which end each team was attacking.' : 'Volunteer scoring doesn’t record where on the field things happened.'}</li>
+    <li><b>Field position</b>${D.match.analyst ? 'Zones were tagged, but not which end each team was attacking.' : 'Volunteer scoring doesn’t record where on the field things happened.'}</li>
     <li><b>Referee’s clock</b>Times are running video minutes in each half, including stoppages.</li></ul></section>`;
 }
 
@@ -86,16 +89,16 @@ function playersView() {
   return `<h1>Players</h1><p class="lead">Listed by shirt number, not ranked: a high count often reflects position and time on the field. Select a name for that player’s page.</p>
   <div class="scroll" tabindex="0" role="region" aria-label="Player stats"><table class="players"><thead><tr><th class="name">Player</th>${mins() ? '<th scope="col">Minutes on field</th>' : ''}${cols().map(c => `<th scope="col">${term(c[0])}</th>`).join('')}</tr></thead><tbody>
   ${D.players.map(p => { const mine = E.filter(e => e.player === p.no);
-    return `<tr><th scope="row" class="name"><a href="#player-${p.no}">${p.no} ${esc(p.name)}</a><small>${esc(p.position)}</small></th>${mins() ? `<td>${p.minutes}</td>` : ''}${cols().map(c => `<td>${num(`${p.name}: ${term(c[0]).toLowerCase()}`, c[1](mine))}</td>`).join('')}</tr>`; }).join('')}</tbody></table></div>`;
+    return `<tr><th scope="row" class="name"><a href="#match-${route.id}-p${p.no}">${p.no} ${esc(p.name)}</a><small>${esc(p.position)}</small></th>${mins() ? `<td>${p.minutes}</td>` : ''}${cols().map(c => `<td>${num(`${p.name}: ${term(c[0]).toLowerCase()}`, c[1](mine))}</td>`).join('')}</tr>`; }).join('')}</tbody></table></div>`;
 }
 function playerView(no) {
-  const p = player(no); if (!p) return playersView();
+  const p = D.players.find(x => x.no === no); if (!p) return playersView();
   const mine = events().filter(e => e.player === no || e.on === no), T = S.tackles(mine, state.impeded), i = D.players.indexOf(p), near = [D.players[i - 1], D.players[i + 1]];
-  return `<a class="back" href="#players">All players</a><h1>${p.no} ${esc(p.name)}</h1><p class="lead">${esc(p.position)}, ${esc(D.match.us)}. ${mine.length} recorded moments${T.all.length ? `, with ${T.made.length} of ${T.all.length} tackles made` : ''}.${mins() ? ` On the field for ${p.minutes} minutes, including stoppages.` : ''}</p>
+  return `<a class="back" href="#match-${route.id}-players">All players in this match</a><h1>${p.no} ${esc(p.name)}</h1><p class="lead">${esc(p.position)}, ${esc(D.match.us)}. ${mine.length} recorded moments${T.all.length ? `, with ${T.made.length} of ${T.all.length} tackles made` : ''}.${mins() ? ` On the field for ${p.minutes} minutes, including stoppages.` : ''}${p.pid ? ` <a href="#person-${p.pid}">Season history</a>` : ''}</p>
   <div class="facts">${cols().map(c => { const l = c[1](mine); return fact(l.length, term(c[0]), `${p.name}: ${term(c[0]).toLowerCase()}`, l); }).join('')}</div>
   <section><h2>When they were involved</h2><svg class="strip" id="strip" role="img" aria-label="Moments through the match"></svg></section>
   <section><h2>Every moment</h2>${eventList(mine)}</section>
-  <p>${near.filter(Boolean).map(n => `<a class="back" style="margin-right:24px" href="#player-${n.no}">${n.no} ${esc(n.name)}</a>`).join('')}</p>`;
+  <p>${near.filter(Boolean).map(n => `<a class="back" style="margin-right:24px" href="#match-${route.id}-p${n.no}">${n.no} ${esc(n.name)}</a>`).join('')}</p>`;
 }
 const eventList = l => `<ol class="ev">${l.slice(0, state.shown).map(e => `<li><button type="button" data-event="${e.id}"><time>${when(e)}</time><span>${esc(what(e))}<small>${esc([who(e), extra(e)].filter(Boolean).join(' · '))}</small></span></button></li>`).join('')}</ol>${l.length > state.shown ? `<button type="button" class="act" id="more">Show ${Math.min(60, l.length - state.shown)} more of ${l.length - state.shown}</button>` : ''}`;
 function timelineView() {
@@ -118,7 +121,7 @@ function drawWorm() {
   const w = el.clientWidth, H = 370, X = scale(w, 34, 78), top = 14, base = 235, E = events(), step = Math.max(S.score(E, 'us'), S.score(E, 'them')) > 40 ? 20 : 10, max = Math.max(step * 2, Math.ceil((Math.max(S.score(E, 'us'), S.score(E, 'them')) + 1) / step) * step), y = v => base - v / max * (base - top);
   let s = Array.from({ length:max / step + 1 }, (_, i) => i * step).map(v => `<line x1="34" x2="${X.end}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="26" y="${y(v) + 5}" text-anchor="end">${v}</text>`).join('');
   if (X.mid) s += `<line x1="${X.mid}" x2="${X.mid}" y1="${top}" y2="336" stroke="var(--soft)" stroke-dasharray="3 4"/><text x="${X.mid}" y="360" text-anchor="middle">Half-time</text>`;
-  s += `<text x="34" y="360">Kick-off</text><text x="${X.end}" y="360" text-anchor="end">${D.match.sample || D.match.marked ? 'Full-time' : 'So far'}</text>`;
+  s += `<text x="34" y="360">Kick-off</text><text x="${X.end}" y="360" text-anchor="end">${D.match.analyst || D.match.marked ? 'Full-time' : 'So far'}</text>`;
   let hits = '', ends = ['them', 'us'].map(t => y(S.score(E, t)) + 5);
   if (Math.abs(ends[0] - ends[1]) < 17) { const c = (ends[0] + ends[1]) / 2, up = ends[1] <= ends[0] ? 1 : 0; ends[up] = c - 9; ends[1 - up] = c + 9; }
   const short = t => { const n = teamName(t); return n.length > 10 ? n.slice(0, 9) + '…' : n; };
@@ -139,41 +142,57 @@ function drawWorm() {
 }
 function drawStrip() {
   const el = $('strip'); if (!el) return;
-  const X = scale(el.clientWidth, 2, 2), no = +location.hash.split('-')[1];
+  const X = scale(el.clientWidth, 2, 2), no = route.no;
   el.innerHTML = `<rect x="0" y="4" width="100%" height="40" rx="4" fill="var(--field)"/>${X.mid ? `<line x1="${X.mid}" x2="${X.mid}" y1="0" y2="48" stroke="var(--soft)" stroke-dasharray="3 4"/><text x="${X.mid}" y="67" text-anchor="middle">Half-time</text>` : ''}` +
     events().filter(e => e.player === no || e.on === no).map(e => `<rect x="${X.x(e.t) - 1}" y="9" width="2" height="30" fill="var(--us)"/><rect class="hit" x="${X.x(e.t) - 5}" y="4" width="10" height="40" data-event="${e.id}" data-tip="${esc(`${when(e)} ${what(e)}`)}"/>`).join('');
 }
 
-const scorer = createScorer({ esc, openReport:id => { state.match = id; location.hash = '#match'; },
+const scorer = createScorer({ esc, openReport:id => { location.hash = `#match-${id}`; },
   describe:(e, m) => { const p = no => `${no} ${m.players.find(x => x.no === no)?.name || ''}`.trim();
     return e.type === 'sub' ? `Substitution: ${e.player ? p(e.player) : 'not sure who'} off, ${e.on ? p(e.on) : 'not sure who'} on`
       : [what(e).replace('Possession', 'Turnover'), e.type !== 'card' && e.detail, e.player ? p(e.player) : m[e.team]].filter(Boolean).join(', '); },
-  onChange:m => { state.scoring = m?.id || null; if (m) state.match = m.id; header(); } });
-/* The report on show: the sample, or a match scored in this browser. */
-function load(id) {
-  const m = id !== 'sample' && store.getMatch(id); if (!m) state.match = 'sample';
-  D = m ? toReport(m) : SAMPLE; byId = new Map(D.events.map(e => [e.id, e]));
-  if (state.loaded !== state.match) { state.loaded = state.match; state.type = state.who = ''; const v = $('video'), src = m && scorer.videoFor(id); v.pause(); if (src) v.src = src; else v.removeAttribute('src'); v.hidden = $('offset-wrap').hidden = !src; $('offset').value = 0;
-    $('file-label').firstChild.data = src ? 'Change video' : 'Load match video'; $('video-hint').textContent = src ? 'Choose a moment below to play it.' : 'Choose the recording on this device to play these moments. It stays on this device.'; }
+  onChange:() => header() });
+const pages = createPages({ esc, state, render:() => render() });
+/* Loads a match into the report pages, with its video if it was opened while scoring. */
+function load(m) {
+  D = toReport(m); byId = new Map(D.events.map(e => [e.id, e]));
+  if (state.loaded === m.id) return;
+  state.loaded = m.id; state.type = state.who = ''; const v = $('video'), src = scorer.videoFor(m.id); v.pause(); if (src) v.src = src; else v.removeAttribute('src'); v.hidden = $('offset-wrap').hidden = !src; $('offset').value = 0;
+  $('file-label').firstChild.data = src ? 'Change video' : 'Load match video'; $('video-hint').textContent = src ? 'Choose a moment below to play it.' : 'Choose the recording on this device to play these moments. It stays on this device.';
 }
 function header() {
-  const list = store.matches(), m = store.getMatch(state.match), d = m || SAMPLE.match, ev = m ? m.events : SAMPLE.events, blank = location.hash === '#score' && !scorer.current();
-  $('which').innerHTML = `<option value="sample">Sample match</option>` + list.map(x => `<option value="${esc(x.id)}">${esc(x.us)} v ${esc(x.them)}</option>`).join(''); $('which').value = m ? m.id : 'sample';
-  $('which-wrap').hidden = !list.length || location.hash === '#score';
-  $('about').textContent = blank ? 'Prototype' : m ? 'Scored in this browser' : 'Prototype. Real match data, made-up names.';
-  $('score').hidden = blank; $('score').innerHTML = `<span>${esc(d.us)}</span><b>${S.score(ev, 'us')}–${S.score(ev, 'them')}</b><span>${esc(d.them)}</span>`;
+  const c = store.ws().club, m = ['match', 'score', 'details'].includes(route.page) ? store.getMatch(route.id) : null, demo = store.isDemo();
+  document.documentElement.style.setProperty('--club', K.COLOURS[c.colour] || K.COLOURS.Claret);
+  $('brand').textContent = c.name; $('demo-bar').hidden = !demo; $('demo-go').textContent = store.hasClub() ? 'Back to my club' : 'Set up my club'; $('see-demo').hidden = demo;
+  $('score').hidden = $('about').hidden = !m; if (!m) return; const r = K.result(m) || (m.events.length ? K.tagged(m) : null);
+  $('score').innerHTML = `<span>${esc(m.us)}</span><b>${r ? `${r.us}–${r.them}` : 'v'}</b><span>${esc(m.them)}</span>`;
+  $('about').textContent = [showDate(m.date, true), m.ground || place(m), m.competition, m.analyst && 'real match data, made-up names'].filter(Boolean).join(', ');
+}
+function parse() {
+  const h = location.hash.slice(1); let m;
+  if ((m = h.match(/^match-([a-z0-9]+)(?:-(players|timeline|p(\d+)))?$/))) return { page:'match', id:m[1], tab:m[3] ? 'player' : m[2] || 'report', no:+m[3] || 0 };
+  if ((m = h.match(/^(score|details|person)-([a-z0-9]+)$/))) return { page:m[1], id:m[2] };
+  return { page:['new', 'season', 'squad', 'club'].includes(h) ? h : 'matches' };
 }
 function render() {
-  const v = location.hash.slice(1) || 'match', m = v.match(/^player-(\d+)$/), scoring = v === 'score'; sets = [];
-  document.querySelectorAll('nav a').forEach(a => { const on = a.hash === (m ? '#players' : ['players', 'timeline', 'score'].includes(v) ? '#' + v : '#match'); on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); });
-  document.querySelector('.tools').hidden = scoring;
-  if (scoring) { if (!scorer.mounted()) scorer.mount($('view'), state.scoring); return header(); }
-  scorer.unmount(); load(state.match); header();
-  $('depth').hidden = !D.match.sample;
-  $('view').innerHTML = m ? playerView(+m[1]) : v === 'players' ? playersView() : v === 'timeline' ? timelineView() : matchView();
-  $('depth-' + state.depth).checked = true; $('impeded').checked = state.impeded;
-  $('depth-note').textContent = !D.match.sample ? `Scored by hand: ${events().length} moments.` : state.depth === 2 ? `Only what one volunteer could record from video: ${events().length} moments.` : `Everything imported from the analyst’s file: ${events().length} moments.`;
-  drawWorm(); drawStrip();
+  route = parse(); sets = []; const view = $('view'), { page, id, tab } = route, m = ['match', 'score', 'details'].includes(page) ? store.getMatch(id) : null, lost = ['match', 'score', 'details'].includes(page) && !m;
+  if (page !== 'score' || scorer.current() !== id) scorer.unmount();
+  if (state.draft && !(page === 'new' && state.draft.key === 'new') && state.draft.key !== (page === 'details' ? id : '')) state.draft = null;
+  const report = page === 'match' && m && m.events.length > 0; $('tools').hidden = !report; $('sub').hidden = !m || page === 'new';
+  const on = (a, yes) => yes ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
+  document.querySelectorAll('#main-nav a').forEach(a => on(a, a.hash === '#' + ({ person:'squad', season:'season', squad:'squad', club:'club' }[page] || 'matches')));
+  if (m) { const tabs = [...(m.events.length || m.final ? [['report', `match-${id}`, 'Report']] : []), ...(m.events.length ? [['player', `match-${id}-players`, 'Players'], ['timeline', `match-${id}-timeline`, 'Timeline']] : []), ...(m.analyst ? [] : [['score', `score-${id}`, 'Scoring']]), ['details', `details-${id}`, 'Details']], cur = page === 'match' ? (tab === 'players' ? 'player' : tab) : page;
+    $('sub').innerHTML = `<div class="in scroll">${tabs.map(t => `<a href="#${t[1]}"${t[0] === cur ? ' aria-current="page"' : ''}>${t[2]}</a>`).join('')}</div>`; }
+  header();
+  if (lost) view.innerHTML = pages.missing(store.isDemo() ? 'That match isn’t in the demo season.' : 'That match isn’t in this browser. It may have been deleted, or scored on another computer.');
+  else if (page === 'score') { if (m.analyst) { location.replace(`#match-${id}`); return; } if (!scorer.mounted()) scorer.mount(view, id); }
+  else if (page === 'match') {
+    if (!m.events.length) view.innerHTML = `<h1>${esc(m.us)} ${m.final ? `${m.final.us}–${m.final.them}` : 'v'} ${esc(m.them)}</h1><p class="lead">${m.final ? 'Only the result is recorded for this match.' : 'Nothing is recorded for this match yet.'} If you have the video, you can score it to add team and player stats.</p><p><a class="act" href="#score-${id}">Score from video</a></p>`;
+    else { load(m); $('depth').hidden = !m.analyst; $('depth-' + state.depth).checked = true; state.impeded = !!store.ws().club.impeded; $('impeded').checked = state.impeded;
+      view.innerHTML = tab === 'player' ? playerView(route.no) : tab === 'players' ? playersView() : tab === 'timeline' ? timelineView() : matchView();
+      $('depth-note').textContent = !m.analyst ? '' : state.depth === 2 ? `Only what one volunteer could record from video: ${events().length} moments.` : `Everything imported from the analyst’s file: ${events().length} moments.`;
+      drawWorm(); drawStrip(); } }
+  else view.innerHTML = page === 'new' ? pages.details() : page === 'details' ? pages.details(id) : page === 'person' ? pages.person(id) : pages[page]();
 }
 function openClips(title, ids, play) {
   state.title = title; state.clips = ids; $('clips-title').textContent = title;
@@ -191,7 +210,12 @@ function playClip(id) {
   v.currentTime = from; stopAt = from + Math.max(8, e.end - clip); v.play().catch(() => {});
 }
 
+$('view').addEventListener('input', ev => { if (route.page !== 'score') pages.input(ev); });
+$('view').addEventListener('submit', ev => { if (route.page !== 'score') pages.submit(ev); });
 document.addEventListener('click', ev => {
+  const sp = ev.target.closest('[data-space]');
+  if (sp) { const to = sp.dataset.space; if (to === 'mine' && !store.hasClub()) { location.hash = '#club'; return; } store.use(to); Object.assign(state, { season:undefined, draft:null, edit:null, loaded:null, clubDraft:null, addText:'', addNote:'' }); closeClips(); if (location.hash === '#matches') render(); else location.hash = '#matches'; return; }
+  if (route.page !== 'score' && route.page !== 'match' && pages.click(ev)) return;
   const t = ev.target.closest('[data-set],[data-event],[data-clip],#more'); if (!t) return;
   if (t.dataset.clip) return playClip(+t.dataset.clip);
   if (t.id === 'more') { state.shown += 60; return render(); }
@@ -204,11 +228,11 @@ document.addEventListener('pointermove', ev => {
   tip.textContent = t.dataset.tip; tip.style.left = Math.max(8, Math.min(innerWidth - tip.offsetWidth - 8, ev.clientX + 12)) + 'px'; tip.style.top = Math.max(8, ev.clientY - tip.offsetHeight - 12) + 'px';
 });
 document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && !$('clips').hidden) closeClips(); });
-document.addEventListener('change', ev => {
+document.addEventListener('change', async ev => {
+  if (route.page !== 'score' && route.page !== 'match') return void await pages.change(ev);
   const { id, value, checked } = ev.target;
   if (id === 'depth-2' || id === 'depth-3') { state.depth = +value; if (state.type && !events().some(e => e.type === state.type)) state.type = ''; }
-  else if (id === 'which') { state.match = value; closeClips(); if (location.hash.startsWith('#player-')) { location.hash = '#players'; return; } }
-  else if (id === 'impeded') state.impeded = checked;
+  else if (id === 'impeded') { store.ws().club.impeded = checked; store.commit(); }
   else if (id === 'f-type') state.type = value; else if (id === 'f-who') state.who = value;
   else if (id === 'file') { const f = ev.target.files[0]; if (!f) return; const v = $('video'); if (v.src) URL.revokeObjectURL(v.src); v.src = URL.createObjectURL(f); v.hidden = false; $('offset-wrap').hidden = false; $('file-label').firstChild.data = 'Change video';
     $('video-hint').textContent = 'Choose a moment below to play it.'; return; }
@@ -218,16 +242,17 @@ document.addEventListener('change', ev => {
 $('clips-close').onclick = closeClips;
 $('video').ontimeupdate = () => { if (stopAt && $('video').currentTime >= stopAt) { stopAt = null; $('video').pause(); } };
 $('video').onerror = () => { if ($('video').src) $('video-hint').textContent = 'This browser can’t play that video. Try an MP4 file.'; };
-addEventListener('hashchange', () => { state.shown = 60; closeClips(); render(); scrollTo(0, 0); $('view').focus({ preventScroll:true }); });
+addEventListener('storage', ev => { if (store.syncFrom(ev, scorer.current()) && !store.isDemo() && !['score', 'details', 'new'].includes(route.page) && !state.edit && !state.clubDraft && !state.addText) render(); });
+addEventListener('hashchange', () => { state.shown = 60; state.edit = null; state.addNote = state.clubNote = ''; closeClips(); render(); scrollTo(0, 0); $('view').focus({ preventScroll:true }); });
 let lastW = 0; const ro = new ResizeObserver(() => { if (innerWidth !== lastW) { lastW = innerWidth; drawWorm(); drawStrip(); } });
 
 async function start(saved = {}) {
-  Object.assign(state, saved);
-  state.loaded = null; scorer.restore(saved.scorer);
-  try { const r = await fetch('match.json'); if (!r.ok) throw 0; D = SAMPLE = await r.json(); }
-  catch { $('view').textContent = 'The match data didn’t load. Refresh the page to try again.'; return; }
-  render(); ro.observe($('view')); if (state.clips && location.hash !== '#score') openClips(state.title, state.clips.filter(id => byId.has(id)));
+  Object.assign(state, saved.state, { loaded:null });
+  let analyst; try { const r = await fetch('match.json'); if (!r.ok) throw 0; analyst = await r.json(); }
+  catch { $('view').textContent = 'The app didn’t load fully. Refresh the page to try again.'; return; }
+  store.load(() => makeDemo(analyst)); if (saved.demo) store.use('demo');
+  render(); ro.observe($('view')); if (state.clips && route.page === 'match') openClips(state.title, state.clips.filter(id => byId.has(id)));
 }
 const hot = window.claude?.hot;
-hot?.snapshot?.(() => ({ ...state, scorer:scorer.state() }));
+hot?.snapshot?.(() => ({ state, demo:store.isDemo() }));
 hot?.ready ? hot.ready(start) : start(hot?.data ?? {});

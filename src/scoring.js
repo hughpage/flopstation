@@ -82,28 +82,34 @@ export function minutesPlayed(m) {
 }
 export function toReport(m) {
   const POSITIONS = ['Loosehead prop','Hooker','Tighthead prop','Lock','Lock','Blindside flanker','Openside flanker','Number eight','Scrum-half','Fly-half','Left wing','Inside centre','Outside centre','Right wing','Full-back'];
-  const mins = minutesPlayed(m);
-  return { match:{ id:m.id, us:m.us, them:m.them, sample:false, halves:halvesOf(m), marked:m.marks.length === 4 },
+  const mins = m.analyst ? null : minutesPlayed(m);
+  return { match:{ id:m.id, us:m.us, them:m.them, analyst:!!m.analyst, halves:halvesOf(m), marked:m.marks.length === 4 },
     players:m.players.map(p => ({ ...p, position:POSITIONS[p.no - 1] || 'Replacement', ...(mins && { minutes:mins[p.no] }) })),
     // The button is pressed after the moment, so clips start before it.
-    events:[...m.events].sort((a, b) => a.t - b.t || a.id - b.id).map(e => ({ ...e, clipFrom:Math.max(0, e.t - 7), end:e.t + 5 })) };
+    events:[...m.events].sort((a, b) => a.t - b.t || a.id - b.id).map(e => m.analyst ? e : ({ ...e, clipFrom:Math.max(0, e.t - 7), end:e.t + 5 })) };
 }
-/** Checks a file someone loads before any of it is trusted. Returns a clean match or throws. */
-export function readMatchFile(text) {
-  const m = JSON.parse(text), num = v => typeof v === 'number' && Number.isFinite(v) && v >= 0;
-  const fail = () => { throw new Error('Not a match file'); };
-  if (m?.format !== 'club-match-stats' || typeof m.us !== 'string' || typeof m.them !== 'string' || ![m.players, m.events, m.marks].every(Array.isArray)) fail();
-  const players = m.players.map(p => Number.isInteger(p?.no) && p.no > 0 && p.no < 100 ? { no:p.no, name:String(p.name).slice(0, 60) } : fail());
-  const known = n => players.some(p => p.no === n), ids = new Set();
+const text = (v, n) => typeof v === 'string' ? v.trim().slice(0, n) : '';
+/** Checks match data from a file before any of it is trusted. Returns a clean match or throws. */
+export function cleanMatch(m) {
+  const num = v => typeof v === 'number' && Number.isFinite(v) && v >= 0, fail = () => { throw new Error('Not a match file'); };
+  if (!m || typeof m.us !== 'string' || typeof m.them !== 'string' || ![m.players, m.events, m.marks].every(Array.isArray)) fail();
+  const shirts = new Set();
+  const players = m.players.map(p => { if (!Number.isInteger(p?.no) || p.no < 1 || p.no > 99 || shirts.has(p.no)) fail(); shirts.add(p.no);
+    return { no:p.no, pid:typeof p.pid === 'string' && /^[a-z0-9]{1,40}$/.test(p.pid) ? p.pid : null, name:text(String(p.name ?? ''), 60) || `Player ${p.no}` }; });
+  const ids = new Set();
   const events = m.events.map(e => {
     if (!e || !num(e.t) || !Number.isInteger(e.id) || ids.has(e.id) || !actionFor(e) || !['us', 'them'].includes(e.team)) fail();
     ids.add(e.id);
     const out = { id:e.id, t:e.t, type:e.type, level:2, team:e.team };
     for (const k of ['outcome', 'detail', 'area']) if (typeof e[k] === 'string') out[k] = e[k].slice(0, 60);
-    for (const k of ['player', 'on']) if (known(e[k])) out[k] = e[k];
+    for (const k of ['player', 'on']) if (shirts.has(e[k])) out[k] = e[k];
     return out;
   });
   if (m.marks.length > 4 || !m.marks.every(num)) fail();
-  return { ...newMatch(m.us.slice(0, 40), m.them.slice(0, 40), players, String(m.id).replace(/[^\w-]/g, '').slice(0, 40) || 'match'), events, marks:m.marks, position:num(m.position) ? m.position : 0, activeMs:num(m.activeMs) ? m.activeMs : 0 };
+  const f = m.final, out = { ...newMatch(text(m.us, 40), text(m.them, 40), players, String(m.id).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 40) || 'match'), events, marks:m.marks,
+    position:num(m.position) ? m.position : 0, activeMs:num(m.activeMs) ? m.activeMs : 0, updated:num(m.updated) ? m.updated : Date.now() };
+  return { ...out, date:/^\d{4}-\d\d-\d\d$/.test(m.date) ? m.date : '', side:['home', 'away', 'neutral'].includes(m.side) ? m.side : 'home', ground:text(m.ground, 60), competition:text(m.competition, 60),
+    final:f && Number.isInteger(f.us) && Number.isInteger(f.them) && f.us >= 0 && f.them >= 0 && f.us < 1000 && f.them < 1000 ? { us:f.us, them:f.them } : null };
 }
+export function readMatchFile(json) { const m = JSON.parse(json); if (m?.format !== 'club-match-stats') throw new Error('Not a match file'); return cleanMatch(m); }
 export const writeMatchFile = m => JSON.stringify({ format:'club-match-stats', ...m }, null, 1);

@@ -38,6 +38,6 @@ test('a report works before half-time and is in time order', () => {
 });
 test('match files round-trip, and bad files are refused', () => {
   const m = match(); add(m, 'card', { team:'us', player:4, option:opt('card', 'Yellow') }, 60); m.marks = [5];
-  const back = C.readMatchFile(C.writeMatchFile(m)); assert.deepEqual(back.events, m.events); assert.deepEqual(back.players, m.players);
+  const back = C.readMatchFile(C.writeMatchFile(m)); assert.deepEqual(back.events, m.events); assert.deepEqual(back.players, m.players.map(p => ({ ...p, pid:null })));
   for (const bad of ['{}', 'nope', C.writeMatchFile({ ...m, events:[{ id:1, t:'<b>', type:'card', team:'us' }] }), C.writeMatchFile({ ...m, events:[{ id:1, t:1, type:'nonsense', team:'us' }] })]) assert.throws(() => C.readMatchFile(bad));
 });

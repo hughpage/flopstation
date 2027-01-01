@@ -1,25 +1,25 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>Club match stats</title>
-<meta name="claude:search" content="A prototype rugby match stats app for clubs and schools. Score a match from video with twelve event buttons, shirt numbers and keyboard shortcuts, then read the team, player and timeline reports. Click any number to list the moments behind it and play them. Claret header with a score chart. Also known as match tagging, performance analysis or video coding.">
+<meta name="claude:search" content="A prototype rugby stats app for clubs and schools, opening on a made-up demo season. Set up a club and squad, keep a list of matches with results, pick a team sheet, score matches from video, and follow team and player stats across a season. Claret header, match list with winning margins and small trend charts. Also known as match analysis, team management or performance tracking.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="style.css"></head>
 <body>
+<div id="demo-bar" hidden><div class="in"><span>Demo: a made-up season for a made-up club.</span><button type="button" id="demo-go" data-space="mine">Set up my club</button></div></div>
 <header>
-  <div class="in">
-    <div class="top"><strong>Club match stats</strong><label id="which-wrap" hidden>Match <select id="which"></select></label><span id="about">Prototype. Real match data, made-up names.</span></div>
-    <div class="score" id="score"></div>
-  </div>
-  <nav class="in scroll" aria-label="Views"><a href="#match">Match</a><a href="#players">Players</a><a href="#timeline">Timeline</a><a href="#score">Score a match</a></nav>
+  <div class="in"><div class="top"><strong id="brand">Club match stats</strong><button type="button" id="see-demo" data-space="demo" hidden>View the demo season</button></div></div>
+  <nav id="main-nav" class="in scroll" aria-label="Main"><a href="#matches">Matches</a><a href="#season">Season</a><a href="#squad">Squad</a><a href="#club">Club</a></nav>
+  <div class="in"><div class="score" id="score" hidden></div><p id="about" hidden></p></div>
 </header>
-<div class="tools"><div class="in">
+<nav id="sub" aria-label="This match" hidden></nav>
+<div class="tools" id="tools" hidden><div class="in">
   <fieldset id="depth"><legend>Detail</legend>
     <label><input type="radio" name="depth" id="depth-2" value="2">Volunteer scorer</label>
     <label><input type="radio" name="depth" id="depth-3" value="3">Full analyst</label></fieldset>
   <label class="check"><input type="checkbox" id="impeded">Count “impeded” tackles as made</label>
   <p id="depth-note"></p>
 </div></div>
-<div class="in body"><main id="view" tabindex="-1"><p>Loading match…</p></main></div>
+<div class="in body"><main id="view" tabindex="-1"><p>Loading…</p></main></div>
 <aside id="clips" hidden aria-label="Clips">
   <div class="clip-head"><h2 id="clips-title"></h2><button id="clips-close" type="button">Close</button></div>
   <video id="video" controls playsinline hidden></video>

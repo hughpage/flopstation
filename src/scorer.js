@@ -1,16 +1,15 @@
 // The scoring screen: set up a match, then tag events against a video or a running clock.
-import { ACTIONS, MARKS, actionFor, nextStep, buildEvent, newMatch, parseSquad, onField, readMatchFile, writeMatchFile } from './scoring.js';
+import { ACTIONS, MARKS, actionFor, nextStep, buildEvent, onField, writeMatchFile } from './scoring.js';
+import { canSave, saveFile, whenReady } from './files.js';
 import { score } from './stats.js';
 import * as store from './store.js';
 
 const time = s => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600), p = n => String(n).padStart(2, '0'); return `${h ? h + ':' : ''}${p(Math.floor(s / 60) % 60)}:${p(s % 60)}`; };
-const SAMPLE_SQUAD = Array.from({ length:23 }, (_, i) => i + 1).join('\n');
 
 export function createScorer({ esc, describe, onChange, openReport }) {
-  let root = null, m = null, flow = null, digits = '', digitTimer, editing = null, resume = false, message = '', setup = { us:'', them:'', squad:SAMPLE_SQUAD }, confirming = null, last = 0, showAll = false;
-  let download = null; const q = s => root?.querySelector(s);
-  const inFrame = window.self !== window.top;
-  window.claude?.use?.('downloads').then(d => { download = d; if (d && root) q('#save-file')?.removeAttribute('hidden'); }).catch(() => {});
+  let root = null, m = null, flow = null, digits = '', digitTimer, editing = null, resume = false, message = '', last = 0, showAll = false;
+  const q = s => root?.querySelector(s);
+  whenReady(() => q('#save-file')?.removeAttribute('hidden'));
 
   /* One clock for both cases: a loaded video, or a timer for footage playing elsewhere. */
   const video = document.createElement('video'); video.playsInline = true; video.controls = true; video.id = 'score-video';
@@ -23,7 +22,7 @@ export function createScorer({ esc, describe, onChange, openReport }) {
   const seek = t => { t = Math.max(0, t); if (usingVideo()) video.currentTime = Math.min(t, video.duration || t); else { pos = t; if (started !== null) started = performance.now(); } tick(); };
   const setRate = r => { const t = now(); rate = r; if (usingVideo()) video.playbackRate = r; else { pos = t; if (started !== null) started = performance.now(); } };
 
-  const save = () => { m.position = now(); const ok = store.putMatch(m); const s = q('#saved'); if (s) s.textContent = ok ? 'Saved in this browser' : 'Not saving: this browser blocks storage. Save a file before you close.'; onChange(m); };
+  const save = () => { m.position = now(); store.putMatch(m); const s = q('#saved'); if (s) s.textContent = store.saveNote(); onChange(m); };
   const active = () => { const t = Date.now(); if (m && last && t - last < 60000) m.activeMs += t - last; last = t; };
   const name = no => m.players.find(p => p.no === no)?.name || '';
   const newId = () => m.events.reduce((n, e) => Math.max(n, e.id), 0) + 1;
@@ -84,28 +83,18 @@ export function createScorer({ esc, describe, onChange, openReport }) {
   }
   let raf; function tick() { const c = q('#clock'); if (!c) return; c.textContent = time(now()); q('#play').textContent = paused() ? 'Play' : 'Pause'; clearTimeout(raf); if (!paused()) raf = setTimeout(tick, 250); }
 
-  function drawSetup() {
-    const saved = store.matches();
-    root.innerHTML = `<h1>Score a match</h1><p class="lead">Watch the recording and tag what happens. You record your own players by number and the opposition as a team.</p>
-      ${saved.length ? `<section><h2>Your matches</h2><ul class="saved">${saved.map(x => `<li><div><b>${esc(x.us)} ${score(x.events, 'us')}–${score(x.events, 'them')} ${esc(x.them)}</b><small>${x.events.length} events, last changed ${new Date(x.updated).toLocaleDateString()}</small></div>
-        <div class="line">${confirming === x.id ? `<span>Delete this match?</span><button type="button" class="plain danger" data-remove="${esc(x.id)}">Delete</button><button type="button" class="plain" data-do="keep">Keep</button>` : `<button type="button" class="act" data-open="${esc(x.id)}">Keep scoring</button><button type="button" class="plain" data-report="${esc(x.id)}">Report</button><button type="button" class="plain danger" data-ask="${esc(x.id)}">Delete</button>`}</div></li>`).join('')}</ul></section>` : ''}
-      <section><h2>New match</h2><form id="setup"><div class="pair"><label>Your team<input id="su-us" required maxlength="40" value="${esc(setup.us)}" autocomplete="off"></label><label>Opposition<input id="su-them" required maxlength="40" value="${esc(setup.them)}" autocomplete="off"></label></div>
-      <label>Your squad<textarea id="su-squad" rows="8" spellcheck="false" aria-describedby="squad-help">${esc(setup.squad)}</textarea></label><p class="note" id="squad-help">One player per line, such as “7 Sam Smith”. Shirts 1 to 15 start. Names are optional and stay in this browser.</p>
-      <p class="err" id="su-err" role="alert"></p><button class="act">Start scoring</button></form></section>
-      <section><h2>Open a match file</h2><p class="note">Continue a match that was saved as a file on another computer.</p><p class="line"><label class="file">Choose file<input type="file" id="open-file" accept=".json,application/json"></label></p><p class="err" id="file-err" role="alert"></p></section>`;
-  }
   function drawScorer() {
     root.innerHTML = `<div class="scorer"><div class="watch"><div id="screen"></div>
       <div class="line ctl"><button type="button" class="act" id="play" data-do="play">Play</button><b class="big" id="clock">00:00</b><button type="button" class="plain" data-jump="-5">Back 5s</button><button type="button" class="plain" data-jump="5">Forward 5s</button>
       <label>Speed<select id="rate">${[.5, 1, 1.5, 2].map(r => `<option value="${r}"${r === rate ? ' selected' : ''}>${r}×</option>`).join('')}</select></label></div>
       <div class="line" id="marks"></div><label class="check"><input type="checkbox" id="auto-pause"${m.pause !== false ? ' checked' : ''}>Pause while I tag</label></div>
       <div id="pad" class="pad"></div></div>
-      <div class="line foot"><button type="button" class="plain" data-do="undo">Undo last</button><button type="button" class="act" data-report="${esc(m.id)}">See match report</button><button type="button" class="plain" id="save-file" data-do="file"${download || !inFrame ? '' : ' hidden'}>Save as file</button><button type="button" class="plain" data-do="leave">All matches</button><span class="note" id="saved" role="status"></span></div>
+      <div class="line foot"><button type="button" class="plain" data-do="undo">Undo last</button><button type="button" class="act" data-report="${esc(m.id)}">See match report</button><button type="button" class="plain" id="save-file" data-do="file"${canSave() ? '' : ' hidden'}>Save as file</button><a class="plain link" href="#details-${esc(m.id)}">Team sheet</a><span class="note" id="saved" role="status"></span></div>
       <p class="note" id="tally"></p>
       <section><h2>Events</h2><ol class="ev log" id="log"></ol></section>
       <details><summary>Keyboard shortcuts</summary><p>Press an event’s letter, type the shirt number, then the number beside the result. For example, <kbd>T</kbd> <kbd>7</kbd> <kbd>1</kbd> records a tackle made by 7. Hold <kbd>Shift</kbd> with the letter to choose ${esc(m.them)} straight away.</p>
       <p><kbd>Space</kbd> plays or pauses. <kbd>←</kbd> and <kbd>→</kbd> move 5 seconds. <kbd>Backspace</kbd> goes back a step, or undoes the last event. <kbd>Esc</kbd> cancels.</p></details>`;
-    screen(); head(); pad(); list(); tick(); q('#saved').textContent = store.saves() ? 'Saved in this browser' : 'Not saving: this browser blocks storage. Save a file before you close.';
+    screen(); head(); pad(); list(); tick(); q('#saved').textContent = store.saveNote();
   }
   function screen() {
     const s = q('#screen'); if (!s) return;
@@ -113,7 +102,7 @@ export function createScorer({ esc, describe, onChange, openReport }) {
     s.innerHTML = `<div class="empty"><label class="file">Load match video<input type="file" id="score-file" accept="video/*"></label><p>The video stays on this device. If it’s playing somewhere else, such as YouTube or a TV, use the clock below and press Play as it starts.</p></div>`;
   }
   function open(id) { m = store.getMatch(id); if (!m) return; flow = editing = null; message = ''; showAll = false; last = 0; pos = m.position || 0; started = null; if (videos[id]) { video.src = videos[id]; video.addEventListener('loadedmetadata', () => seek(pos), { once:true }); } drawScorer(); onChange(m); scrollTo(0, 0); }
-  function leave() { if (!m) return; pause(); if (flow) { flow = null; } save(); m = null; confirming = null; }
+  function leave() { if (!m) return; pause(); if (flow) { flow = null; } save(); m = null; }
   const edited = () => { save(); list(); head(); };
 
   /* ---------- input ---------- */
@@ -123,8 +112,6 @@ export function createScorer({ esc, describe, onChange, openReport }) {
     if (d.answer) { const a = d.answer, v = d.value; return answer(a, a === 'team' ? v : a === 'option' ? flow.action.options[+v][1] : +v || null); }
     if (d.open) return open(d.open);
     if (d.report) { if (m) save(); return openReport(d.report); }
-    if (d.ask) { confirming = d.ask; return drawSetup(); }
-    if (d.remove) { store.removeMatch(d.remove); if (videos[d.remove]) { URL.revokeObjectURL(videos[d.remove]); delete videos[d.remove]; } confirming = null; onChange(null); return drawSetup(); }
     if (d.jump) { active(); return seek(now() + +d.jump); }
     if (d.edit) { editing = editing === +d.edit ? null : +d.edit; list(); return ev.detail ? null : q(`[data-edit="${d.edit}"]`)?.focus(); }
     const e = m?.events.find(x => x.id === editing);
@@ -133,21 +120,16 @@ export function createScorer({ esc, describe, onChange, openReport }) {
       case 'back': return back(); case 'cancel': return finish(); case 'undo': return undo();
       case 'mark': if (m.marks.length && now() <= m.marks.at(-1)) { message = `That is before “${MARKS[m.marks.length - 1].toLowerCase()}”. Move the video on, then try again.`; return pad(); } m.marks.push(Math.round(now() * 10) / 10); message = ''; save(); head(); return pad();
       case 'unmark': m.marks.pop(); save(); return head();
-      case 'leave': leave(); onChange(null); return drawSetup();
-      case 'keep': confirming = null; return drawSetup();
       case 'all': showAll = true; return list();
       case 'watch': seek(e.t - 7); return play();
       case 'earlier': e.t = Math.max(0, e.t - 1); return edited(); case 'later': e.t += 1; return edited();
       case 'delete': m.events = m.events.filter(x => x !== e); editing = null; return edited();
-      case 'file': { save(); const filename = `${m.us}-v-${m.them}.json`.replace(/[^\w.-]+/g, '-'), data = writeMatchFile(m);
-        if (download) { try { await download.save({ filename, data }); } catch { q('#saved').textContent = 'The file wasn’t saved.'; } return; }
-        const a = Object.assign(document.createElement('a'), { href:URL.createObjectURL(new Blob([data], { type:'application/json' })), download:filename }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
+      case 'file': save(); if (!await saveFile(`${m.us}-v-${m.them}-${m.date || ''}.json`, writeMatchFile(m))) q('#saved').textContent = 'The file wasn’t saved.';
     }
   }
   async function change(ev) {
     const { id, value, checked, files } = ev.target;
     if (id === 'score-file' && files[0]) { const at = now(); pause(); videos[m.id] = URL.createObjectURL(files[0]); video.src = videos[m.id]; video.playbackRate = rate; screen(); video.addEventListener('loadedmetadata', () => { seek(at); video.playbackRate = rate; }, { once:true }); return; }
-    if (id === 'open-file' && files[0]) { try { const x = readMatchFile(await files[0].text()); if (store.getMatch(x.id)) x.id = crypto.randomUUID(); store.putMatch(x); open(x.id); } catch { q('#file-err').textContent = 'That isn’t a match file from this app, or it’s damaged. Nothing was changed.'; } return; }
     if (id === 'rate') return setRate(+value);
     if (id === 'auto-pause') { m.pause = checked; return save(); }
     const e = m?.events.find(x => x.id === editing); if (!e || !id.startsWith('ed-')) return;
@@ -155,12 +137,6 @@ export function createScorer({ esc, describe, onChange, openReport }) {
     else if (id === 'ed-player' || id === 'ed-on') { const k = id === 'ed-on' ? 'on' : 'player'; +value ? e[k] = +value : delete e[k]; }
     else { const o = actionFor(e).options[+value][1]; for (const k of ['outcome', 'detail', 'area']) delete e[k]; Object.assign(e, o); if (e.type === 'penalty-try') delete e.player; }
     edited(); q('#' + id)?.focus();
-  }
-  function submit(ev) {
-    ev.preventDefault(); const { players, bad } = parseSquad(setup.squad), us = setup.us.trim(), them = setup.them.trim();
-    const err = !us || !them ? 'Enter both team names.' : bad.length ? `Each line needs its own shirt number. Check: ${bad.slice(0, 3).join('; ')}` : !players.length ? 'Add at least one player.' : '';
-    if (err) { q('#su-err').textContent = err; return; }
-    const x = newMatch(us, them, players, crypto.randomUUID()); store.putMatch(x); setup = { us, them:'', squad:setup.squad }; open(x.id);
   }
   function key(ev) {
     if (!root || !m || ev.ctrlKey || ev.metaKey || ev.altKey || ev.target.closest?.('input:not([type=checkbox]),select,textarea')) return;
@@ -193,9 +169,8 @@ export function createScorer({ esc, describe, onChange, openReport }) {
   video.addEventListener('error', () => { if (!m || !videos[m.id]) return; URL.revokeObjectURL(videos[m.id]); delete videos[m.id]; screen(); q('.empty p').textContent = 'This browser can’t play that video. Try an MP4 file.'; });
   addEventListener('pagehide', () => { if (m) save(); });
   return {
-    mount(el, id) { root = el; el.onclick = click; el.onchange = change; el.onsubmit = submit; el.oninput = ev => { const k = { 'su-us':'us', 'su-them':'them', 'su-squad':'squad' }[ev.target.id]; if (k) setup[k] = ev.target.value; }; id && store.getMatch(id) ? open(id) : (m = null, drawSetup()); },
-    unmount() { if (!root) return; leave(); root.onclick = root.onchange = root.onsubmit = root.oninput = null; root = null; },
+    mount(el, id) { root = el; el.onclick = click; el.onchange = change; open(id); },
+    unmount() { if (!root) return; leave(); root.onclick = root.onchange = null; root = null; },
     videoFor:id => videos[id], current:() => m?.id, mounted:() => !!root,
-    state:() => ({ setup }), restore(s) { if (s?.setup) setup = s.setup; },
   };
 }
