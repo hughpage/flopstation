@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as C from '../src/scoring.js';
 import * as S from '../src/stats.js';
 const act = id => C.ACTIONS.find(a => a.id === id), opt = (id, label) => act(id).options.find(o => o[0] === label)[1];
-const squad = C.parseSquad(Array.from({ length:23 }, (_, i) => i + 1).join('\n')).players;
+const squad = Array.from({ length:23 }, (_, i) => ({ no:i + 1, name:`Player ${i + 1}` }));
 const match = () => C.newMatch('A', 'B', squad, 'x');
 const add = (m, id, answers, t) => m.events.push(C.buildEvent(act(id), answers, t, m.events.length + 1));
 
@@ -20,10 +20,6 @@ test('points add up', () => {
   const m = match(); for (const l of ['Try', 'Conversion', 'Missed conversion', 'Penalty goal', 'Missed penalty', 'Drop goal']) add(m, 'score', { team:'us', option:opt('score', l), player:10 }, 10);
   add(m, 'score', { team:'them', option:opt('score', 'Penalty try') }, 20);
   assert.equal(S.score(m.events, 'us'), 13); assert.equal(S.score(m.events, 'them'), 7);
-});
-test('squad lines are parsed, and bad lines reported', () => {
-  const r = C.parseSquad('7 Sam Smith\n10. Jo\n7 Twice\nNo number\n3');
-  assert.deepEqual(r.players.map(p => [p.no, p.name]), [[3, 'Player 3'], [7, 'Sam Smith'], [10, 'Jo']]); assert.deepEqual(r.bad, ['7 Twice', 'No number']);
 });
 test('minutes follow substitutions and skip half-time', () => {
   const m = match(); assert.equal(C.minutesPlayed(m), null);

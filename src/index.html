@@ -7,10 +7,11 @@
 <body>
 <div id="demo-bar" hidden><div class="in"><span>Demo: a made-up season for a made-up club.</span><button type="button" id="demo-go" data-space="mine">Set up my club</button></div></div>
 <header>
-  <div class="in"><div class="top"><strong id="brand">Club match stats</strong><button type="button" id="see-demo" data-space="demo" hidden>View the demo season</button></div></div>
-  <nav id="main-nav" class="in scroll" aria-label="Main"><a href="#matches">Matches</a><a href="#season">Season</a><a href="#squad">Squad</a><a href="#club">Club</a></nav>
+  <div class="in"><div class="top"><strong id="brand">Club match stats</strong><div class="tools-top"><span id="sync" role="status"></span><select id="space" aria-label="Club" hidden></select><a id="account-link" href="#account" hidden>Sign in</a></div></div></div>
+  <nav id="main-nav" class="in scroll" aria-label="Main"><a href="#matches">Matches</a><a href="#season">Season</a><a href="#squad" id="nav-squad">Squad</a><a href="#club" id="nav-club">Club</a><a href="#people" id="nav-people" hidden>People</a><a href="#matches" id="nav-me" hidden>My stats</a></nav>
   <div class="in"><div class="score" id="score" hidden></div><p id="about" hidden></p></div>
 </header>
+<div id="notice" role="alert" hidden><div class="in"><span id="notice-text"></span><button type="button" class="plain" id="notice-close">Dismiss</button></div></div>
 <nav id="sub" aria-label="This match" hidden></nav>
 <div class="tools" id="tools" hidden><div class="in">
   <fieldset id="depth"><legend>Detail</legend>

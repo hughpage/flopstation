@@ -1,6 +1,6 @@
 // Club records and season sums, with no page code. A player has one permanent id; the shirt number belongs to the match.
 import * as S from './stats.js';
-import { minutesPlayed, cleanMatch, parseSquad } from './scoring.js';
+import { minutesPlayed, cleanMatch } from './scoring.js';
 
 export const POSITIONS = ['Prop', 'Hooker', 'Lock', 'Back row', 'Scrum-half', 'Fly-half', 'Centre', 'Wing or full-back'];
 export const COLOURS = { Claret:'#7d0d36', Navy:'#14284f', Green:'#0f4a33', Royal:'#1d3f9e', Black:'#242424', Red:'#9c1420', Purple:'#4b1f6f' };
@@ -26,10 +26,10 @@ export function status(m, today = '') {
 export const tagged = m => ({ us:S.score(m.events, 'us'), them:S.score(m.events, 'them') });
 export const result = m => m.final || (status(m) === 'complete' ? tagged(m) : null);
 export const mismatch = m => { const t = tagged(m); return !!m.final && status(m) === 'complete' && (t.us !== m.final.us || t.them !== m.final.them); };
-export const counts = m => status(m) === 'complete' && !m.analyst;
+export const counts = m => status(m) === 'complete' && !m.analyst && !m.copy;
 export function record(matches) {
   const r = { won:0, drawn:0, lost:0, for:0, against:0, played:0 };
-  for (const m of matches) { const x = result(m); if (!x) continue; r.played++; r.for += x.us; r.against += x.them; r[x.us > x.them ? 'won' : x.us < x.them ? 'lost' : 'drawn']++; }
+  for (const m of matches) { const x = result(m); if (!x || m.copy) continue; r.played++; r.for += x.us; r.against += x.them; r[x.us > x.them ? 'won' : x.us < x.them ? 'lost' : 'drawn']++; }
   return r;
 }
 
@@ -80,15 +80,20 @@ export function setShirt(sheet, no, player) {
 /* ---------- squad ---------- */
 export function addPlayer(ws, name, extra = {}) { const p = { id:uid(), name:name.trim().slice(0, 60), position:'', number:null, archived:false, ...extra }; ws.players.push(p); return p; }
 export const findByName = (ws, name) => ws.players.find(p => p.name.toLowerCase() === name.trim().toLowerCase());
-export function addMany(ws, text) {
-  const added = [], skipped = [];
-  for (const raw of text.split('\n').map(l => l.trim()).filter(Boolean)) {
-    const { players:[p] } = parseSquad(raw), name = p ? (isPlaceholder(p.name) ? '' : p.name) : raw;
-    if (!name || /^\d+$/.test(name) || findByName(ws, name)) { skipped.push(raw); continue; }
-    const number = p && !ws.players.some(x => x.number === p.no && !x.archived) ? p.no : null; added.push(addPlayer(ws, name, { number }));
-  }
-  return { added, skipped };
+/** Checks rows of separate number and name fields. Rows without a name are ignored. */
+export function checkRows(ws, rows) {
+  const out = [], nos = new Set(), names = new Set();
+  for (const r of rows) { const name = String(r.name || '').trim(), raw = String(r.no ?? '').trim(), no = raw ? +raw : null; if (!name) continue;
+    if (/^\d/.test(name) || isPlaceholder(name)) return { error:`“${name}” isn’t a name. Put the number in its own box.` };
+    if (raw && !(Number.isInteger(no) && no >= 1 && no <= 99)) return { error:`Use a number from 1 to 99 for ${name}, or leave it empty.` };
+    if (no && nos.has(no)) return { error:`Two players have ${no}.` }; const taken = no && ws.players.find(p => p.number === no && !p.archived); if (taken) return { error:`${taken.name} already has ${no} as their usual number.` };
+    if (names.has(name.toLowerCase()) || findByName(ws, name)) return { error:`${name} is there twice. Add an initial to tell them apart.` };
+    nos.add(no); names.add(name.toLowerCase()); out.push({ name, number:no, position:POSITIONS.includes(r.position) ? r.position : '' }); }
+  return { rows:out };
 }
+export const addRows = (ws, rows) => rows.map(({ name, ...r }) => addPlayer(ws, name, r));
+/** Spreadsheet cells or a pasted list, as separate numbers and names. */
+export const splitPaste = text => text.split(/\r?\n/).filter(l => l.trim()).map(l => { const m = l.trim().match(/^(\d{1,2})[\s,.;:)-]+(.+)$/); return m ? { no:m[1], name:m[2].trim() } : { no:null, name:l.trim() }; });
 export function renamePlayer(ws, id, name) {
   ws.players.find(p => p.id === id).name = name;
   for (const m of Object.values(ws.matches)) for (const p of m.players) if (p.pid === id) p.name = name;

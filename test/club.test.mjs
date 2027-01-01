@@ -51,11 +51,19 @@ test('matches from the first version carry over, sharing players by name', () =>
   assert.equal(Object.keys(w.matches).length, 2); assert.equal(w.players.length, 1); assert.equal(w.club.name, 'Oak'); assert.ok(Object.values(w.matches).every(m => /^\d{4}-\d\d-\d\d$/.test(m.date) && m.players[0].pid === w.players[0].id));
   assert.equal(K.fromV1(null).club, null);
 });
-test('bulk add reads numbers and names, and skips repeats', () => {
-  const { w } = ws2(), r = K.addMany(w, '9 Ann Lee\nBob Ray\nsam\n12'); assert.deepEqual(r.added.map(p => [p.name, p.number]), [['Ann Lee', 9], ['Bob Ray', null]]); assert.deepEqual(r.skipped, ['sam', '12']);
+test('numbers and names are separate, and mistakes are explained', () => {
+  const { w } = ws2(), bad = r => K.checkRows(w, r).error;
+  const { rows } = K.checkRows(w, [{ no:'9', name:'Ann Lee' }, { no:'', name:'Bob Ray' }, { no:'12', name:' ' }]); K.addRows(w, rows); assert.deepEqual(w.players.slice(2).map(p => [p.name, p.number]), [['Ann Lee', 9], ['Bob Ray', null]]);
+  assert.match(bad([{ no:'', name:'17. John' }]), /own box/); assert.match(bad([{ no:'4', name:'X' }, { no:'4', name:'Y' }]), /Two players/); assert.match(bad([{ no:'7', name:'Z' }]), /Sam already/); assert.match(bad([{ no:'', name:'sam' }]), /twice/); assert.match(bad([{ no:'x', name:'Z' }]), /1 to 99/);
+  assert.deepEqual(K.splitPaste('9\tAnn Lee\n17. Bob\r\n\nCat Dee'), [{ no:'9', name:'Ann Lee' }, { no:'17', name:'Bob' }, { no:null, name:'Cat Dee' }]);
+});
+test('matches sent online leave out squad names and come back the same', async () => {
+  const { packMatch, unpackMatch, print } = await import('../src/cloud.js'), { w, sam } = ws2(), m = { ...played('a', '2026-03-01', [{ no:7, pid:sam.id, name:'Sam' }, { no:8, pid:null, name:'Guest' }, { no:9, pid:null, name:'Player 9' }], [{ type:'tackle', level:2, outcome:'made', player:7 }]), side:'home', ground:'', competition:'' };
+  const sent = packMatch(m); assert.doesNotMatch(JSON.stringify(sent), /Sam/); const back = unpackMatch('a', JSON.parse(JSON.stringify(sent)), w.players); assert.deepEqual(back.players.map(p => p.name), ['Sam', 'Guest', 'Player 9']); assert.equal(print(packMatch(back)), print(sent));
+  assert.equal(print({ a:1, b:[{ c:1, d:2 }] }), print({ b:[{ d:2, c:1 }], a:1 })); assert.ok(!K.counts({ ...m, copy:true }));
 });
 test('backups round-trip, and damaged ones are refused', () => {
-  const { w, sam } = ws2(); w.matches.a = { ...played('a', '2026-03-01', [{ no:7, pid:sam.id, name:'Sam' }], [{ type:'tackle', outcome:'made', player:7 }]), side:'home', ground:'', competition:'' };
+  const { w, sam } = ws2(); w.matches.a = { ...played('a', '2026-03-01', [{ no:7, pid:sam.id, name:'Sam' }], [{ type:'tackle', level:2, outcome:'made', player:7 }]), side:'home', ground:'', competition:'' };
   const b = K.readBackup(K.writeBackup(w)); assert.equal(K.playerLines(K.listMatches(b)).get(sam.id).tackles, 1); assert.equal(b.players.length, 2);
   for (const bad of ['{}', 'x', K.writeBackup({ ...w, players:[{ id:'<b>', name:'x' }] }), K.writeBackup({ ...w, matches:{ a:{ us:1 } } })]) assert.throws(() => K.readBackup(bad));
 });

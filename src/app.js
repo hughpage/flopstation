@@ -5,6 +5,7 @@ import { makeDemo } from './demo.js';
 import * as K from './club.js';
 import { toReport } from './scoring.js';
 import * as store from './store.js';
+import * as cloud from './cloud.js';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const LABEL = { tackle:'Tackle', assist:'Tackle assist', carry:'Carry into contact', 'carry-note':'Carry', pass:'Pass', feed:'Feed', kick:'Kick', won:'Possession won',
@@ -21,7 +22,7 @@ const teamName = t => t === 'us' ? D.match.us : t === 'them' ? D.match.them : 'T
 const when = e => { const c = S.clock(e.t, D.match.halves); return `H${c.half} ${c.minute}′`; };
 const who = e => (e.player ? `${e.player} ${player(e.player).name}` : teamName(e.team)) + (e.on ? `, replaced by ${e.on} ${player(e.on).name}` : '');
 // The analyst's file counts possession; volunteer scoring counts turnovers.
-const term = s => D?.match.analyst ? s : s.replace('Possession', 'Turnover');
+const term = s => D?.match.analyst ? s : s.replace('Possession', 'Turnovers');
 const what = e => e.type === 'card' ? `${e.detail || 'Yellow'} card` : term(LABEL[e.type]) + (e.outcome ? `, ${e.type === 'scrum' ? { good:'won', poor:'lost' }[e.outcome] || e.outcome : e.outcome}` : '');
 const extra = e => [e.type !== 'card' && e.detail, e.contact && `${e.contact} contact`].filter(Boolean).join(', ');
 // Registers a list of events and returns the attributes that make an element open them as clips.
@@ -152,18 +153,26 @@ const scorer = createScorer({ esc, openReport:id => { location.hash = `#match-${
     return e.type === 'sub' ? `Substitution: ${e.player ? p(e.player) : 'not sure who'} off, ${e.on ? p(e.on) : 'not sure who'} on`
       : [what(e).replace('Possession', 'Turnover'), e.type !== 'card' && e.detail, e.player ? p(e.player) : m[e.team]].filter(Boolean).join(', '); },
   onChange:() => header() });
+let notice = '';
 const pages = createPages({ esc, state, render:() => render() });
 /* Loads a match into the report pages, with its video if it was opened while scoring. */
 function load(m) {
-  D = toReport(m); byId = new Map(D.events.map(e => [e.id, e]));
+  D = toReport(m); if (!store.canEdit()) D.players = D.players.filter(p => p.pid); byId = new Map(D.events.map(e => [e.id, e]));
   if (state.loaded === m.id) return;
   state.loaded = m.id; state.type = state.who = ''; const v = $('video'), src = scorer.videoFor(m.id); v.pause(); if (src) v.src = src; else v.removeAttribute('src'); v.hidden = $('offset-wrap').hidden = !src; $('offset').value = 0;
   $('file-label').firstChild.data = src ? 'Change video' : 'Load match video'; $('video-hint').textContent = src ? 'Choose a moment below to play it.' : 'Choose the recording on this device to play these moments. It stays on this device.';
 }
+const status = () => { $('sync').textContent = store.isCloud() ? store.saveNote() : ''; $('sync').className = cloud.syncState(); scorer.note(); };
+const editing = () => ['score', 'details', 'new'].includes(route.page) || state.edit || state.clubDraft || state.add || state.inv?.email || state.member;
+const reset = () => { Object.assign(state, { season:undefined, draft:null, edit:null, loaded:null, clubDraft:null, add:null, addNote:'', people:null, member:null, inv:null, peopleNote:'' }); closeClips(); };
+const goTo = h => { if (location.hash === h) render(); else location.hash = h; };
 function header() {
   const c = store.ws().club, m = ['match', 'score', 'details'].includes(route.page) ? store.getMatch(route.id) : null, demo = store.isDemo();
   document.documentElement.style.setProperty('--club', K.COLOURS[c.colour] || K.COLOURS.Claret);
-  $('brand').textContent = c.name; $('demo-bar').hidden = !demo; $('demo-go').textContent = store.hasClub() ? 'Back to my club' : 'Set up my club'; $('see-demo').hidden = demo;
+  $('brand').textContent = c.name; $('demo-bar').hidden = !demo; $('demo-go').textContent = store.hasClub() || cloud.myClubs().length ? 'Back to my club' : 'Set up my club'; status();
+  const spaces = [...cloud.myClubs().map(x => [x.id, x.name]), ...(store.hasClub() ? [['mine', `${store.local().club.name}, this browser only`]] : []), ['demo', 'Demo season']]; $('space').innerHTML = spaces.map(x => `<option value="${esc(x[0])}">${esc(x[1])}</option>`).join(''); $('space').value = store.spaceKey(); $('space').hidden = spaces.length < 2;
+  const acc = $('account-link'); acc.hidden = !cloud.enabled(); acc.textContent = cloud.me() ? 'Account' : 'Sign in'; $('nav-squad').hidden = $('nav-club').hidden = !store.canEdit(); $('nav-people').hidden = !(store.isCloud() && store.role() === 'admin');
+  const own = !store.canEdit() && cloud.current()?.playerId; $('nav-me').hidden = !own; if (own) $('nav-me').href = `#person-${own}`; $('notice').hidden = !notice; $('notice-text').textContent = notice;
   $('score').hidden = $('about').hidden = !m; if (!m) return; const r = K.result(m) || (m.events.length ? K.tagged(m) : null);
   $('score').innerHTML = `<span>${esc(m.us)}</span><b>${r ? `${r.us}–${r.them}` : 'v'}</b><span>${esc(m.them)}</span>`;
   $('about').textContent = [showDate(m.date, true), m.ground || place(m), m.competition, m.analyst && 'real match data, made-up names'].filter(Boolean).join(', ');
@@ -172,23 +181,24 @@ function parse() {
   const h = location.hash.slice(1); let m;
   if ((m = h.match(/^match-([a-z0-9]+)(?:-(players|timeline|p(\d+)))?$/))) return { page:'match', id:m[1], tab:m[3] ? 'player' : m[2] || 'report', no:+m[3] || 0 };
   if ((m = h.match(/^(score|details|person)-([a-z0-9]+)$/))) return { page:m[1], id:m[2] };
-  return { page:['new', 'season', 'squad', 'club'].includes(h) ? h : 'matches' };
+  return { page:['new', 'season', 'squad', 'club', 'account', 'people'].includes(h) ? h : 'matches' };
 }
 function render() {
   route = parse(); sets = []; const view = $('view'), { page, id, tab } = route, m = ['match', 'score', 'details'].includes(page) ? store.getMatch(id) : null, lost = ['match', 'score', 'details'].includes(page) && !m;
-  if (page !== 'score' || scorer.current() !== id) scorer.unmount();
+  if (page !== 'score' || scorer.current() !== id) scorer.unmount(); const barred = !store.canEdit() && ['new', 'score', 'details', 'squad'].includes(page) || page === 'people' && !(store.isCloud() && store.role() === 'admin');
   if (state.draft && !(page === 'new' && state.draft.key === 'new') && state.draft.key !== (page === 'details' ? id : '')) state.draft = null;
   const report = page === 'match' && m && m.events.length > 0; $('tools').hidden = !report; $('sub').hidden = !m || page === 'new';
   const on = (a, yes) => yes ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
-  document.querySelectorAll('#main-nav a').forEach(a => on(a, a.hash === '#' + ({ person:'squad', season:'season', squad:'squad', club:'club' }[page] || 'matches')));
-  if (m) { const tabs = [...(m.events.length || m.final ? [['report', `match-${id}`, 'Report']] : []), ...(m.events.length ? [['player', `match-${id}-players`, 'Players'], ['timeline', `match-${id}-timeline`, 'Timeline']] : []), ...(m.analyst ? [] : [['score', `score-${id}`, 'Scoring']]), ['details', `details-${id}`, 'Details']], cur = page === 'match' ? (tab === 'players' ? 'player' : tab) : page;
+  document.querySelectorAll('#main-nav a').forEach(a => on(a, a.hash === '#' + ({ person:store.canEdit() ? 'squad' : `person-${id}`, season:'season', squad:'squad', club:'club', people:'people', account:'account' }[page] || 'matches')));
+  if (m) { const tabs = [...(m.events.length || m.final ? [['report', `match-${id}`, 'Report']] : []), ...(m.events.length ? [['player', `match-${id}-players`, 'Players'], ['timeline', `match-${id}-timeline`, 'Timeline']] : []), ...(m.analyst || !store.canEdit() ? [] : [['score', `score-${id}`, 'Scoring']]), ...(store.canEdit() ? [['details', `details-${id}`, 'Details']] : [])], cur = page === 'match' ? (tab === 'players' ? 'player' : tab) : page;
     $('sub').innerHTML = `<div class="in scroll">${tabs.map(t => `<a href="#${t[1]}"${t[0] === cur ? ' aria-current="page"' : ''}>${t[2]}</a>`).join('')}</div>`; }
   header();
-  if (lost) view.innerHTML = pages.missing(store.isDemo() ? 'That match isn’t in the demo season.' : 'That match isn’t in this browser. It may have been deleted, or scored on another computer.');
+  if (barred) view.innerHTML = pages.missing('Your role in this club doesn’t include that page.');
+  else if (lost) view.innerHTML = pages.missing(store.isDemo() ? 'That match isn’t in the demo season.' : 'That match isn’t in this browser. It may have been deleted, or scored on another computer.');
   else if (page === 'score') { if (m.analyst) { location.replace(`#match-${id}`); return; } if (!scorer.mounted()) scorer.mount(view, id); }
   else if (page === 'match') {
-    if (!m.events.length) view.innerHTML = `<h1>${esc(m.us)} ${m.final ? `${m.final.us}–${m.final.them}` : 'v'} ${esc(m.them)}</h1><p class="lead">${m.final ? 'Only the result is recorded for this match.' : 'Nothing is recorded for this match yet.'} If you have the video, you can score it to add team and player stats.</p><p><a class="act" href="#score-${id}">Score from video</a></p>`;
-    else { load(m); $('depth').hidden = !m.analyst; $('depth-' + state.depth).checked = true; state.impeded = !!store.ws().club.impeded; $('impeded').checked = state.impeded;
+    if (!m.events.length) view.innerHTML = `<h1>${esc(m.us)} ${m.final ? `${m.final.us}–${m.final.them}` : 'v'} ${esc(m.them)}</h1><p class="lead">${m.final ? 'Only the result is recorded for this match.' : 'Nothing is recorded for this match yet.'} ${store.canEdit() ? `If you have the video, you can score it to add team and player stats.</p><p><a class="act" href="#score-${id}">Score from video</a>` : ''}</p>`;
+    else { load(m); $('depth').hidden = !m.analyst; $('depth-' + state.depth).checked = true; state.impeded = !!store.ws().club.impeded; $('impeded').checked = state.impeded; $('impeded').disabled = store.role() !== 'admin';
       view.innerHTML = tab === 'player' ? playerView(route.no) : tab === 'players' ? playersView() : tab === 'timeline' ? timelineView() : matchView();
       $('depth-note').textContent = !m.analyst ? '' : state.depth === 2 ? `Only what one volunteer could record from video: ${events().length} moments.` : `Everything imported from the analyst’s file: ${events().length} moments.`;
       drawWorm(); drawStrip(); } }
@@ -210,11 +220,25 @@ function playClip(id) {
   v.currentTime = from; stopAt = from + Math.max(8, e.end - clip); v.play().catch(() => {});
 }
 
+async function switchTo(to) {
+  if (to === 'mine' && !store.hasClub()) { const c = cloud.current()?.id || cloud.myClubs()[0]?.id; if (!c) { location.hash = '#club'; return; } to = c; }
+  scorer.unmount();
+  if (to === 'mine' || to === 'demo') store.use(to);
+  else if (cloud.current()?.id === to) store.use('cloud');
+  else { $('sync').textContent = 'Opening…'; try { await cloud.open(to); store.use('cloud'); } catch { notice = 'That club didn’t open. Check your connection and try again.'; return header(); } }
+  reset(); goTo(store.isCloud() && !store.canEdit() && cloud.current().playerId ? `#person-${cloud.current().playerId}` : '#matches');
+}
+// After signing in, out, or losing access: open whatever this person can still see.
+state.reopen = () => { const c = cloud.myClubs()[0]; if (c) return switchTo(c.id); store.use(store.hasClub() ? 'mine' : 'demo'); reset(); goTo('#matches'); };
+state.signedIn = () => { if (cloud.myClubs().length && !store.hasClub()) return state.reopen(); reset(); goTo('#account'); };
+$('space').addEventListener('change', ev => { ev.stopPropagation(); switchTo(ev.target.value); });
+$('view').addEventListener('paste', ev => { if (route.page === 'club') pages.paste(ev); });
 $('view').addEventListener('input', ev => { if (route.page !== 'score') pages.input(ev); });
 $('view').addEventListener('submit', ev => { if (route.page !== 'score') pages.submit(ev); });
 document.addEventListener('click', ev => {
   const sp = ev.target.closest('[data-space]');
-  if (sp) { const to = sp.dataset.space; if (to === 'mine' && !store.hasClub()) { location.hash = '#club'; return; } store.use(to); Object.assign(state, { season:undefined, draft:null, edit:null, loaded:null, clubDraft:null, addText:'', addNote:'' }); closeClips(); if (location.hash === '#matches') render(); else location.hash = '#matches'; return; }
+  if (sp) return void switchTo(sp.dataset.space);
+  if (ev.target.id === 'notice-close') { notice = ''; return header(); }
   if (route.page !== 'score' && route.page !== 'match' && pages.click(ev)) return;
   const t = ev.target.closest('[data-set],[data-event],[data-clip],#more'); if (!t) return;
   if (t.dataset.clip) return playClip(+t.dataset.clip);
@@ -242,17 +266,20 @@ document.addEventListener('change', async ev => {
 $('clips-close').onclick = closeClips;
 $('video').ontimeupdate = () => { if (stopAt && $('video').currentTime >= stopAt) { stopAt = null; $('video').pause(); } };
 $('video').onerror = () => { if ($('video').src) $('video-hint').textContent = 'This browser can’t play that video. Try an MP4 file.'; };
-addEventListener('storage', ev => { if (store.syncFrom(ev, scorer.current()) && !store.isDemo() && !['score', 'details', 'new'].includes(route.page) && !state.edit && !state.clubDraft && !state.addText) render(); });
+addEventListener('storage', ev => { if (store.syncFrom(ev, scorer.current()) && !store.isDemo() && !store.isCloud() && !editing()) render(); });
 addEventListener('hashchange', () => { state.shown = 60; state.edit = null; state.addNote = state.clubNote = ''; closeClips(); render(); scrollTo(0, 0); $('view').focus({ preventScroll:true }); });
 let lastW = 0; const ro = new ResizeObserver(() => { if (innerWidth !== lastW) { lastW = innerWidth; drawWorm(); drawStrip(); } });
 
 async function start(saved = {}) {
-  Object.assign(state, saved.state, { loaded:null });
+  { const { reopen, signedIn } = state; Object.assign(state, saved.state, { loaded:null, reopen, signedIn }); }
   let analyst; try { const r = await fetch('match.json'); if (!r.ok) throw 0; analyst = await r.json(); }
   catch { $('view').textContent = 'The app didn’t load fully. Refresh the page to try again.'; return; }
-  store.load(() => makeDemo(analyst)); if (saved.demo) store.use('demo');
+  store.load(() => makeDemo(analyst));
+  const club = await cloud.start({ scoring:() => scorer.current(), status, opened:() => {}, news:() => { if (!store.isCloud()) return; if (editing()) header(); else { const y = scrollY; render(); scrollTo(0, y); } }, signedOut:() => { notice = 'You’ve been signed out.'; state.reopen(); }, lost:() => { notice = 'You no longer have access to that club.'; state.reopen(); },
+    conflict:(id, m) => { scorer.renamed(id, m.id); notice = `Someone else changed ${m.us} v ${m.them} while you were working. Both versions are kept: yours is marked “Second copy” in the match list.`; if (route.id === id && route.page === 'score') { route.id = m.id; history.replaceState(null, '', `#score-${m.id}`); render(); } else header(); } });
+  if (club) { try { await cloud.open(club); store.use('cloud'); } catch { notice = 'Your online club didn’t load. Check your connection.'; } } if (saved.demo) store.use('demo');
   render(); ro.observe($('view')); if (state.clips && route.page === 'match') openClips(state.title, state.clips.filter(id => byId.has(id)));
 }
 const hot = window.claude?.hot;
-hot?.snapshot?.(() => ({ state, demo:store.isDemo() }));
+hot?.snapshot?.(() => ({ state:{ ...state, reopen:undefined, signedIn:undefined, auth:null }, demo:store.isDemo() }));
 hot?.ready ? hot.ready(start) : start(hot?.data ?? {});

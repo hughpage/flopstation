@@ -45,16 +45,6 @@ export function buildEvent(action, answers, t, id) {
 export function newMatch(us, them, players, id) {
   return { id, us, them, players, events:[], marks:[], position:0, activeMs:0, updated:Date.now() };
 }
-/** One player per line: "7 Sam Smith". Lines without a number, or repeating one, are reported back. */
-export function parseSquad(text) {
-  const players = [], bad = [];
-  for (const line of text.split('\n').map(l => l.trim()).filter(Boolean)) {
-    const m = line.match(/^(\d{1,2})(?:[\s.,:)-]+(.*))?$/), no = m && +m[1];
-    if (!no || players.some(p => p.no === no)) { bad.push(line); continue; }
-    players.push({ no, name:(m[2] || '').trim() || `Player ${no}` });
-  }
-  return { players:players.sort((a, b) => a.no - b.no), bad };
-}
 /** Shirts 1 to 15 start; substitutions up to time t change who is on. */
 export function onField(match, t = Infinity) {
   const on = new Set(match.players.filter(p => p.no <= 15).map(p => p.no));

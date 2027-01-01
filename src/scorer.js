@@ -171,6 +171,7 @@ export function createScorer({ esc, describe, onChange, openReport }) {
   return {
     mount(el, id) { root = el; el.onclick = click; el.onchange = change; open(id); },
     unmount() { if (!root) return; leave(); root.onclick = root.onchange = null; root = null; },
+    renamed(from, to) { if (videos[from]) { videos[to] = videos[from]; delete videos[from]; } }, note() { const s = q('#saved'); if (s) s.textContent = store.saveNote(); },
     videoFor:id => videos[id], current:() => m?.id, mounted:() => !!root,
   };
 }
