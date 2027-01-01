@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Two-player air hockey</title>
-<meta name="claude:search" content="Air hockey for two players sharing one phone, tablet or laptop. Each player presses and holds in their half to drag a round handle and hit the puck into the other goal; first to 3, 5 or 7 wins. A white table with air holes sits between a red half and a blue half. Also known as table hockey, an arcade puck game or a glow hockey style game.">
+<meta name="claude:search" content="Air hockey for two players sharing one phone, tablet or laptop. Each player presses and holds in their half to drag a round handle and hit the puck into the other goal; first to 3, 5 or 7 wins. Before the match each player picks a theme, such as lava, galaxy, candy or ice, which restyles their handle and their half of the table. Also known as table hockey, an arcade puck game or a glow hockey style game.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bowlby+One&family=Rubik:wght@400;500;700&display=swap">
@@ -29,39 +29,107 @@ fieldset label:has(:checked){background:#fff;color:#16161f}
 fieldset input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer}
 button{font:700 16px/1 Rubik,system-ui,sans-serif;min-height:48px;border:0;border-radius:24px;padding:0 20px;cursor:pointer;background:#33333f;color:#fff}
 #go{width:100%;min-height:56px;border-radius:28px;font-size:20px;background:#ffd21f;color:#16161f;margin-bottom:10px}
-.row{display:flex;gap:8px}.row button{flex:1}
+.row{display:flex;gap:8px}.row button{flex:1;padding:0 6px}
+.pick{position:fixed;width:340px;height:308px;margin:-154px 0 0 -170px;padding:14px;background:#16161f;border:5px solid var(--c);border-radius:32px;text-align:center;touch-action:none}
+.pick h2{font:400 22px/1.1 "Bowlby One",Impact,sans-serif;margin:0 0 10px}
+.pick div{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:10px}
+.pick div button{min-height:84px;padding:4px 0 6px;border-radius:16px;font-size:13px;display:grid;justify-items:center;align-content:space-between;background:var(--s);color:var(--i)}
+.pick canvas{position:static;width:56px;height:56px;pointer-events:none}
+.pick [aria-pressed=true]{box-shadow:0 0 0 3px #16161f,0 0 0 6px #fff}
+.pick :disabled{opacity:.25;cursor:default}
+.pick .lock{width:100%;background:#ffd21f;color:#16161f}
+.pick.locked .lock{background:#33333f;color:#fff}
 #pause{position:fixed;width:48px;height:48px;padding:0;border-radius:50%;transform:translate(-50%,-50%);background:#16161f;display:grid;place-items:center;touch-action:none}
 #pause::before{content:"";width:14px;height:16px;border:solid #fff;border-width:0 5px}
 :is(button,label:has(:focus-visible)):focus-visible,label:has(:focus-visible){outline:3px solid #fff;outline-offset:3px}
 </style>
 </head>
 <body>
-<canvas id="c" role="img" aria-label="Air hockey table, red half and blue half"></canvas>
+<canvas id="c" role="img" aria-label="Air hockey table, one half in each player's theme"></canvas>
 <button id="pause" aria-label="Pause" hidden></button>
 <div id="panel" role="dialog" aria-labelledby="title">
   <h1 id="title">Air hockey</h1>
   <p id="text">Press and hold in your half to move your handle. Let go and it stops.</p>
-  <p id="keys">On a keyboard, hold WASD for red and the arrow keys for blue.</p>
+  <p id="keys">On a keyboard, hold WASD for the left or bottom side and the arrow keys for the other.</p>
   <fieldset id="goals"><legend>First to</legend>
     <label><input type="radio" name="to" id="to3" value="3">3</label>
     <label><input type="radio" name="to" id="to5" value="5">5</label>
     <label><input type="radio" name="to" id="to7" value="7" checked>7</label>
   </fieldset>
   <button id="go">Play</button>
-  <div class="row"><button id="restart" hidden>Restart</button><button id="sound" aria-pressed="true">Sound on</button></div>
+  <div class="row"><button id="restart" hidden>Restart</button><button id="themes" hidden>Themes</button><button id="sound" aria-pressed="true">Sound on</button></div>
 </div>
+<section class="pick" id="pick1" aria-label="Theme for the top or right player" hidden></section>
+<section class="pick" id="pick0" aria-label="Theme for the bottom or left player" hidden></section>
 <script>
 {
 // ---------- setup ----------
-// The table is W wide and L long. Player 0 (red) defends y = L, player 1 (blue) y = 0.
-// On a wide screen the whole table is drawn turned a quarter clockwise, so red is on the left.
+// The table is W wide and L long. Player 0 defends y = L, player 1 defends y = 0.
+// On a wide screen the whole table is drawn turned a quarter clockwise, so player 0 is on the left.
 const $ = id => document.getElementById(id);
 const cv = $('c'), ctx = cv.getContext('2d'), bg = document.createElement('canvas');
 const W = 600, RAIL = 28, PR = 30, MR = 52, GOAL = 250, MAX = 2100, STEP = 1 / 240;
 const INK = '#16161f', YELLOW = '#ffd21f';
-const COL = [
-  {name: 'Red', main: '#f0403a', dark: '#a81d22', light: '#ff8a7d', back: '#d92b2b'},
-  {name: 'Blue', main: '#2b62f0', dark: '#153a9e', light: '#83a8ff', back: '#1f4fd0'}];
+
+// ---------- themes ----------
+// Each theme has one small shape, drawn about s units across. It is scattered over the
+// player's half and repeated around their handle. `under` adds a pattern beneath it.
+const oval = (g, x, y, a, b) => { g.beginPath(); g.ellipse(x, y, a, b, 0, 0, 7); g.fill(); };
+const path = (g, ...p) => { g.beginPath(); p.forEach(([x, y], k) => k ? g.lineTo(x, y) : g.moveTo(x, y)); };
+const SHAPE = {
+  cherry(g, s) {
+    g.lineWidth = s * .1; path(g, [-s * .3, s * .2], [s * .15, -s * .5], [s * .32, s * .15]); g.stroke();
+    oval(g, -s * .3, s * .25, s * .24, s * .24); oval(g, s * .32, s * .2, s * .24, s * .24);
+  },
+  bubble(g, s) { g.lineWidth = s * .14; g.beginPath(); g.arc(0, 0, s * .36, 0, 7); g.stroke(); oval(g, -s * .12, -s * .12, s * .09, s * .09); },
+  flame(g, s) {
+    g.beginPath(); g.moveTo(0, -s * .6);
+    g.bezierCurveTo(s * .1, -s * .2, s * .45, 0, s * .3, s * .32); g.quadraticCurveTo(0, s * .62, -s * .3, s * .32);
+    g.bezierCurveTo(-s * .45, 0, -s * .05, -s * .1, 0, -s * .6); g.fill();
+  },
+  star(g, s) {
+    g.beginPath(); g.moveTo(0, -s * .5);
+    for (const [x, y] of [[.5, 0], [0, .5], [-.5, 0], [0, -.5]]) g.quadraticCurveTo(0, 0, x * s, y * s);
+    g.fill();
+  },
+  leaf(g, s) { g.beginPath(); g.moveTo(0, -s * .6); g.quadraticCurveTo(s * .55, 0, 0, s * .6); g.quadraticCurveTo(-s * .55, 0, 0, -s * .6); g.fill(); },
+  sprinkle(g, s) { g.beginPath(); g.roundRect(-s * .12, -s * .42, s * .24, s * .84, s * .12); g.fill(); },
+  flake(g, s) {
+    g.lineWidth = s * .09;
+    for (let k = 0; k < 6; k++) {
+      g.rotate(Math.PI / 3);
+      path(g, [0, 0], [0, -s * .55]); g.stroke(); path(g, [-s * .15, -s * .46], [0, -s * .3], [s * .15, -s * .46]); g.stroke();
+    }
+  },
+  ray(g, s) { path(g, [0, -s * .6], [s * .36, s * .4], [-s * .36, s * .4]); g.fill(); }
+};
+const UNDER = {      // drawn with the centre line at y = 0 and the player's goal at y = h
+  waves(g, h) {
+    g.lineWidth = 5;
+    for (let y = 34; y < h; y += 62) { g.beginPath(); for (let x = -310; x <= 310; x += 10) g.lineTo(x, y + Math.sin(x / 24 + y) * 9); g.stroke(); }
+  },
+  cracks(g, h) {
+    g.lineJoin = 'round';
+    for (const [w, a] of [[16, .25], [5, 1]]) for (let k = 0; k < 5; k++) {
+      g.lineWidth = w; g.globalAlpha = a; g.beginPath();
+      for (let x = -310; x <= 310; x += 44) g.lineTo(x, (k + .5) * h / 5 + Math.sin(x * 1.7 + k * 9) * 34);
+      g.stroke();
+    }
+  },
+  stripes(g, h) { g.lineWidth = 34; for (let x = -1000; x < 320; x += 88) { path(g, [x, -20], [x + h + 40, h + 20]); g.stroke(); } },
+  rays(g, h) { for (let k = 0; k < 24; k += 2) { const a = k * Math.PI / 12, b = a + Math.PI / 12; path(g, [0, h], [Math.cos(a) * 1200, h - Math.sin(a) * 1200], [Math.cos(b) * 1200, h - Math.sin(b) * 1200]); g.fill(); } }
+};
+// main: lines, text and handle. surf: table surface. ink: small text on it. mark: pattern colour.
+const THEMES = [
+  {name: 'Cherry', main: '#f0403a', dark: '#a81d22', light: '#ffb3a8', back: '#d92b2b', surf: ['#ffffff', '#f7e6e6'], ink: INK, mark: '#f0403a', hole: '#d3b9bd', shape: 'cherry', n: 8, size: 60, alpha: .16},
+  {name: 'Ocean', main: '#2b62f0', dark: '#153a9e', light: '#a5c2ff', back: '#1f4fd0', surf: ['#f4f9ff', '#d3e4fb'], ink: INK, mark: '#2b62f0', hole: '#a9bddd', shape: 'bubble', n: 10, size: 46, alpha: .2, under: 'waves'},
+  {name: 'Lava', main: '#ff7417', dark: '#8f2408', light: '#ffd76a', back: '#b8320a', surf: ['#3a1a15', '#220d0b'], ink: '#ffe9d6', mark: '#ff5a12', hole: '#6b362b', shape: 'flame', n: 9, size: 44, alpha: .4, under: 'cracks'},
+  {name: 'Galaxy', main: '#a97bff', dark: '#47259a', light: '#f0e4ff', back: '#2a1766', surf: ['#1d1747', '#0e0b2b'], ink: '#efe9ff', mark: '#dccfff', hole: '#3f3878', shape: 'star', n: 9, size: 40, alpha: .6},
+  {name: 'Jungle', main: '#1f9447', dark: '#0f5529', light: '#b9ee8c', back: '#17753a', surf: ['#f4fbe6', '#d9efc0'], ink: '#12301c', mark: '#1f9447', hole: '#b0cb98', shape: 'leaf', n: 10, size: 92, alpha: .2},
+  {name: 'Candy', main: '#f03f95', dark: '#a81a62', light: '#ffd3e8', back: '#ec5fa6', surf: ['#fff6fb', '#ffe3f0'], ink: '#43112b', mark: '#f03f95', hole: '#eebad4', shape: 'sprinkle', n: 14, size: 40, alpha: .4, under: 'stripes'},
+  {name: 'Ice', main: '#0c98ad', dark: '#0a5f75', light: '#d9fbff', back: '#4fc0d2', surf: ['#f5feff', '#c9eff5'], ink: '#0d3540', mark: '#0c98ad', hole: '#a3d3dc', shape: 'flake', n: 7, size: 78, alpha: .26},
+  {name: 'Sunny', main: '#d98200', dark: '#9a5300', light: '#fff0a3', back: '#f5ad12', surf: ['#fffbe4', '#ffedac'], ink: '#402600', mark: '#f5a800', hole: '#e5cc80', shape: 'ray', n: 12, size: 0, alpha: .2, under: 'rays'}];
+let picks = [0, 1], COL = [THEMES[0], THEMES[1]];
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const faceEach = matchMedia('(pointer: coarse)').matches;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -95,7 +163,7 @@ function layout() {
   const [px, py] = wide ? [w / 2, oy - 6] : [ox + W * scale + 6, h / 2];
   $('pause').style.left = clamp(px, 26, w - 26) + 'px';
   $('pause').style.top = clamp(py, 26, h - 26) + 'px';
-  drawTable();
+  drawTable(); placePickers();
 }
 function tableSpace(g) {
   const s = scale * dpr;
@@ -184,7 +252,7 @@ function step() {
 }
 function goal(i) {
   score[i]++; scorer = i; state = 'goal'; wait = 1.3;
-  burst(W / 2, i ? L : 0, COL[i].main, 46, 900);
+  burst(W / 2, i ? L : 0, COL[i].main, 30, 900); burst(W / 2, i ? L : 0, COL[i].light, 20, 700);
   tone(i ? 520 : 440, .16, 'square', .1); tone(i ? 780 : 660, .3, 'square', .1, .14);
   try { navigator.vibrate?.(60); } catch {}
 }
@@ -236,13 +304,28 @@ function drawTable() {
   g.restore();
   g.save();                                             // playing surface
   g.beginPath(); g.roundRect(0, 0, W, L, 14); g.clip();
-  const [ax, ay] = turn(1, 1), sheen = g.createLinearGradient(W / 2 - ax * 420, L / 2 - ay * 420, W / 2 + ax * 420, L / 2 + ay * 420);
-  sheen.addColorStop(0, '#ffffff'); sheen.addColorStop(1, '#e3ebf7');
-  g.fillStyle = sheen; g.fillRect(0, 0, W, L);
-  g.fillStyle = '#b7c3d8';                              // air holes
-  const nx = 20, ny = Math.round(L / 30);
-  for (let a = 0; a < nx; a++) for (let b = 0; b < ny; b++) {
-    g.beginPath(); g.arc((a + .5) * W / nx, (b + .5) * L / ny, 1.9, 0, 7); g.fill();
+  const nx = 20, ny = Math.round(L / 60), h = L / 2;
+  for (const i of [0, 1]) {
+    const c = COL[i];
+    g.save();
+    g.translate(W / 2, h); if (i) g.rotate(Math.PI);    // pattern faces its player
+    g.beginPath(); g.rect(-W / 2, 0, W, h); g.clip();
+    const sheen = g.createLinearGradient(0, 0, 0, h);
+    sheen.addColorStop(0, c.surf[0]); sheen.addColorStop(1, c.surf[1]);
+    g.fillStyle = sheen; g.fillRect(-W / 2, 0, W, h);
+    g.fillStyle = g.strokeStyle = c.mark; g.lineCap = 'round';
+    if (c.under) { g.save(); g.globalAlpha = .13; UNDER[c.under](g, h); g.restore(); }
+    g.globalAlpha = c.alpha;
+    if (c.size) for (let a = 0; a < 5; a++) for (let b = 0; b < 5; b++) {
+      const j = k => { const v = Math.sin(a * 127.1 + b * 311.7 + k * 74.7) * 43758.5; return v - Math.floor(v); };
+      g.save(); g.translate((a + .2 + j(1) * .6) * W / 5 - W / 2, (b + .2 + j(2) * .6) * h / 5); g.rotate((j(3) - .5) * 2.6);
+      SHAPE[c.shape](g, c.size * (.55 + j(4) * .6)); g.restore();
+    }
+    g.globalAlpha = 1; g.fillStyle = c.hole;            // air holes
+    for (let a = 0; a < nx; a++) for (let b = 0; b < ny; b++) {
+      g.beginPath(); g.arc((a + .5) * W / nx - W / 2, (b + .5) * h / ny, 1.9, 0, 7); g.fill();
+    }
+    g.restore();
   }
   for (const i of [0, 1]) {
     const y = i ? 0 : L;
@@ -251,7 +334,7 @@ function drawTable() {
     ring(g, W / 2, L / 2, 96, 7, COL[i].main, i ? Math.PI : 0, i ? 2 * Math.PI : Math.PI);
     g.fillStyle = COL[i].main; g.fillRect(0, i ? L / 2 - 6 : L / 2, W, 6);
   }
-  disc(g, W / 2, L / 2, 9, INK);
+  disc(g, W / 2, L / 2, 13, '#fff'); disc(g, W / 2, L / 2, 9, INK);
   g.strokeStyle = '#16161f30'; g.lineWidth = 12; g.beginPath(); g.roundRect(-4, -4, W + 8, L + 8, 18); g.stroke();
   g.restore();
   for (const y of [-RAIL, L - 2]) {                     // goal slots
@@ -269,41 +352,49 @@ function say(i, text, size, color, shift = 0, out = .235) {
   ctx.fillText(text, 0, shift);
   ctx.restore();
 }
+function drawHandle(g, x, y, c, hx, hy) {              // hx, hy: towards the light
+  disc(g, x, y, MR, c.dark);
+  disc(g, x + hx * 2, y + hy * 2, MR - 4, c.main);
+  g.fillStyle = g.strokeStyle = c.light; g.lineCap = 'round';
+  for (let k = 0; k < c.n; k++) {
+    g.save(); g.translate(x, y); g.rotate(k * 2 * Math.PI / c.n); g.translate(0, -38);
+    SHAPE[c.shape](g, 17); g.restore();
+  }
+  disc(g, x, y, 28, c.dark);
+  disc(g, x + hx, y + hy, 24, c.main);
+  disc(g, x + hx * 4, y + hy * 4, 17, c.light);
+  disc(g, x + hx * 7, y + hy * 7, 6, '#fff');
+}
 function drawMallet(m, i) {
-  const c = COL[i], held = m.id !== null || m.keys, [sx, sy] = turn(held ? 9 : 5, held ? 16 : 9), [hx, hy] = turn(-1, -1);
+  const c = COL[i], held = m.id !== null || m.keys, [sx, sy] = turn(held ? 9 : 5, held ? 16 : 9);
   if (!held && !paused && (state === 'ready' || state === 'play') && !(state === 'ready' && ready[i])) {
     const k = calm ? .5 : (clock * 1.1) % 1;
     ctx.globalAlpha = 1 - k; ring(ctx, m.x, m.y, MR + 6 + k * 26, 6, c.main); ctx.globalAlpha = 1;
   }
-  disc(ctx, m.x + sx, m.y + sy, MR, '#16161f38');
-  disc(ctx, m.x, m.y, MR, c.dark);
-  disc(ctx, m.x + hx * 2, m.y + hy * 2, MR - 4, c.main);
-  disc(ctx, m.x, m.y, MR - 14, c.dark);
-  disc(ctx, m.x + sx * .4, m.y + sy * .4, 26, '#16161f55');
-  disc(ctx, m.x, m.y, 26, c.main);
-  disc(ctx, m.x + hx * 4, m.y + hy * 4, 19, c.light);
-  disc(ctx, m.x + hx * 7, m.y + hy * 7, 7, '#fff');
+  disc(ctx, m.x + sx, m.y + sy, MR, '#0000003d');
+  drawHandle(ctx, m.x, m.y, c, ...turn(-1, -1));
   if (held) ring(ctx, m.x, m.y, MR - 2, 4, '#fff');
 }
 function draw() {
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(bg, 0, 0); tableSpace(ctx);
+  if (picking) return;
   for (const i of [0, 1]) {
     const c = COL[i].main;
     if (state === 'ready') {
       say(i, ready[i] ? 'Ready' : 'Press and hold', ready[i] ? 64 : 50, c, -22);
-      say(i, ready[i] ? 'Waiting for ' + COL[1 - i].name.toLowerCase() : 'to move your handle', 26, INK, 34);
+      say(i, ready[i] ? 'Waiting for ' + COL[1 - i].name : 'to move your handle', 26, COL[i].ink, 34);
     } else if (state === 'over') {
       say(i, winner === i ? 'You win' : 'You lose', wide && !faceEach ? 56 : 84, c, 0, wide ? .34 : .32);
     } else if (state !== 'menu') {
       const lit = state === 'goal' && scorer === i;
-      say(i, score[i], lit ? 300 : 250, c + (lit ? 'ff' : '38'));
+      say(i, score[i], lit ? 300 : 250, c + (lit ? 'ff' : '48'));
     }
   }
   if (state === 'play' || state === 'ready' || state === 'menu') {
     trail.forEach((t, k) => disc(ctx, t.x, t.y, PR * (k + 1) / trail.length, '#ffd21f30'));
     const [sx, sy] = turn(4, 8), [hx, hy] = turn(-1, -1), {x, y} = puck;
     disc(ctx, x + sx, y + sy, PR, '#16161f38');
-    disc(ctx, x, y, PR, INK); ring(ctx, x, y, PR - 8, 6, YELLOW);
+    disc(ctx, x, y, PR, '#fff'); disc(ctx, x, y, PR - 2.5, INK); ring(ctx, x, y, PR - 9, 6, YELLOW);
     disc(ctx, x + hx * 3, y + hy * 3, 9, '#4a4a5e');
   }
   if (state !== 'over') mal.forEach(drawMallet);
@@ -311,10 +402,71 @@ function draw() {
   ctx.globalAlpha = 1;
 }
 
+// ---------- theme picker: both players choose at once, each facing their own half ----------
+let picking = false, locked = [false, false];
+// Acts on touch-down, because a browser sends no click for a second finger.
+function tap(el, fn) {
+  el.addEventListener('pointerdown', e => { if (!e.button && !el.disabled) { wake(); fn(); } });
+  el.addEventListener('click', e => { if (!e.detail) fn(); });      // keyboard
+}
+[0, 1].forEach(i => {
+  const box = $('pick' + i);
+  box.innerHTML = `<h2>Pick your theme</h2><div>${THEMES.map((t, k) =>
+    `<button id="theme${i}-${k}" style="--s:${t.surf[0]};--i:${t.ink}"><canvas width="168" height="168"></canvas>${t.name}</button>`).join('')}</div><button class="lock" id="lock${i}">Ready</button>`;
+  box.addEventListener('touchstart', e => e.preventDefault(), {passive: false});
+  THEMES.forEach((t, k) => {
+    const b = $(`theme${i}-${k}`), g = b.firstChild.getContext('2d');
+    g.scale(1.5, 1.5); drawHandle(g, 56, 56, t, -1, -1);
+    tap(b, () => { setThemes(i ? [picks[0], k] : [k, picks[1]]); tone(420 + k * 50, .1); });
+  });
+  tap($('lock' + i), () => {
+    locked[i] = !locked[i]; showPicks(); tone(locked[i] ? 660 : 400, .12);
+    if (locked[0] && locked[1]) setTimeout(() => { if (picking && locked[0] && locked[1]) closePicker(true); }, 400);
+  });
+});
+function setThemes(p) {
+  if (p[0] === p[1] || !THEMES[p[0]] || !THEMES[p[1]]) return;
+  picks = p; COL = p.map(k => THEMES[k]);
+  p.forEach((k, i) => store.set('theme' + i, k));
+  showPicks(); drawTable();
+}
+function showPicks() {
+  for (const i of [0, 1]) {
+    $('pick' + i).style.setProperty('--c', COL[i].main);
+    $('pick' + i).classList.toggle('locked', locked[i]);
+    $('lock' + i).textContent = locked[i] ? 'Ready! Tap to change' : 'Ready';
+    THEMES.forEach((t, k) => {
+      const b = $(`theme${i}-${k}`);
+      b.setAttribute('aria-pressed', picks[i] === k);
+      b.disabled = picks[1 - i] === k || (locked[i] && picks[i] !== k);
+    });
+  }
+}
+function placePickers() {
+  const w = innerWidth, h = innerHeight, side = wide && faceEach;
+  const roomX = side ? h : wide ? w / 2 : w, roomY = side ? w / 2 : wide ? h : h / 2;
+  const k = Math.min(1.4, (roomX - 16) / 340, (roomY - 16) / 308);
+  for (const i of [0, 1]) {
+    const st = $('pick' + i).style, far = i ? .25 : .75;
+    st.left = (wide ? 1 - far : .5) * w + 'px'; st.top = (wide ? .5 : far) * h + 'px';
+    st.transform = `rotate(${side ? (i ? -90 : 90) : !wide && i ? 180 : 0}deg) scale(${k})`;
+  }
+}
+function openPicker() {
+  picking = true; locked = [false, false]; showPicks();
+  $('panel').hidden = $('pause').hidden = true; $('pick0').hidden = $('pick1').hidden = false;
+}
+function closePicker(done) {
+  picking = false; $('pick0').hidden = $('pick1').hidden = true;
+  if (paused) showPaused();            // opened mid-match: the score stands
+  else if (done) newGame();
+  else $('panel').hidden = false;
+}
+
 // ---------- game flow ----------
 function show(title, text, go, inGame) {
   $('title').textContent = title; $('text').textContent = text; $('go').textContent = go;
-  $('keys').hidden = $('goals').hidden = inGame; $('restart').hidden = !inGame;
+  $('keys').hidden = $('goals').hidden = inGame; $('restart').hidden = !inGame; $('themes').hidden = state === 'menu';
   $('panel').hidden = false; $('pause').hidden = true;
 }
 function hide() { $('panel').hidden = true; $('pause').hidden = false; }
@@ -326,8 +478,9 @@ function newGame() {
 function pause() {
   if (paused || state === 'menu' || state === 'over') return;
   paused = true; mal.forEach(m => m.id = null); down.clear();
-  show('Paused', `Red ${score[0]}, blue ${score[1]}. First to ${to} wins.`, 'Resume', true);
+  showPaused();
 }
+const showPaused = () => show('Paused', `${COL[0].name} ${score[0]}, ${COL[1].name} ${score[1]}. First to ${to} wins.`, 'Resume', true);
 function resume() { paused = false; hide(); }
 function press(i) {
   if (state !== 'ready') return;
@@ -364,7 +517,7 @@ function aim(m, i, e) {
 }
 cv.addEventListener('pointerdown', e => {
   wake();
-  if (paused || state === 'menu' || state === 'over' || e.button) return;
+  if (picking || paused || state === 'menu' || state === 'over' || e.button) return;
   const i = toTable(e.clientX, e.clientY)[1] > L / 2 ? 0 : 1, m = mal[i];
   if (m.id !== null) return;
   m.id = e.pointerId; aim(m, i, e); press(i);
@@ -376,6 +529,7 @@ for (const t of ['pointerup', 'pointercancel', 'lostpointercapture'])
 cv.addEventListener('touchstart', e => e.preventDefault(), {passive: false});
 addEventListener('contextmenu', e => e.preventDefault());   // a long press must not open a menu
 addEventListener('keydown', e => {
+  if (picking) { if (e.code === 'Escape') closePicker(false); return; }
   if (e.code === 'Escape' || (e.code === 'Space' && $('panel').hidden)) {
     e.preventDefault(); if (!e.repeat) paused ? resume() : pause(); return;
   }
@@ -388,7 +542,8 @@ addEventListener('blur', pause);
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
 addEventListener('resize', layout);
 
-$('go').onclick = () => { wake(); $('go').blur(); paused ? resume() : newGame(); };
+$('go').onclick = () => { wake(); $('go').blur(); paused ? resume() : state === 'menu' ? openPicker() : newGame(); };
+$('themes').onclick = openPicker;
 $('restart').onclick = () => { $('restart').blur(); newGame(); };
 $('pause').onclick = pause;
 function setSound(on) { sound = on; $('sound').textContent = on ? 'Sound on' : 'Sound off'; $('sound').setAttribute('aria-pressed', on); }
@@ -397,16 +552,18 @@ $('goals').onchange = e => { to = +e.target.value; store.set('to', to); };
 
 function start(saved) {
   if (saved?.score) {          // the page was updated mid-match: come back paused
-    ({score, to} = saved); state = 'play'; placePuck(-1); pause();
+    ({score, to} = saved); if (saved.picks) setThemes(saved.picks); state = 'play'; placePuck(-1); pause();
   }
 }
 setSound(store.get('sound') !== '0');
 if (['3', '5', '7'].includes(store.get('to'))) to = +store.get('to');
 $('to' + to).checked = true;
+const had = [0, 1].map(i => store.get('theme' + i));
+if (!had.includes(null)) setThemes(had.map(Number));
 layout(); placeMallets(); placePuck(-1);
 requestAnimationFrame(t => { last = t; frame(t); });
 const hot = window.claude?.hot;
-hot?.snapshot?.(() => state === 'play' || state === 'goal' ? {score, to} : {});
+hot?.snapshot?.(() => state === 'play' || state === 'goal' ? {score, to, picks} : {});
 hot?.ready ? hot.ready(start) : start(hot?.data);
 }
 </script>
